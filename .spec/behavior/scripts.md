@@ -422,3 +422,21 @@ A paragraph past its length waits for a sentence end, which a transcription with
 | Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
 | When | the example transcript writes them |
 | Then | they are two paragraphs |
+
+## `SR-047` Leaving a Segment without a Speaker out of the turn around it
+
+Diarization leaves a Segment nobody is heard during without a Speaker, even one between two Segments of one Speaker. It may be someone else's short reply, and joined to the turn it would read as that Speaker's words, so it stands alone.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Segment without a Speaker between two of `Speaker 1` |
+| When | the example transcript writes them |
+| Then | it stands under its time alone, between two turns of `Speaker 1` |
+
+## `SR-048` Joining a Segment without a Speaker to the turn around it when the example is changed to
+
+| Step | Statement |
+| --- | --- |
+| Given | the example transcript with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another between `Speaker 1` and `Speaker 2` |
+| When | it writes them |
+| Then | the first is in `Speaker 1`'s turn, and the second stands under its time alone |

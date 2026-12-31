@@ -777,12 +777,17 @@ mod tests {
 
     /// What the example transcript writes of the `zh-TW` subtitle `srt`.
     async fn example_transcript(name: &str, srt: &str) -> String {
+        transcript_by(&example("transcript.rb"), name, srt).await
+    }
+
+    /// What the Export Format of `script`, the example transcript as a user keeps it, writes of `srt`.
+    async fn transcript_by(script: &Path, name: &str, srt: &str) -> String {
         let dir = directory_of(name, &[("ep01.srt", srt)]);
         let input = project_in(&dir).export_input(true, true).unwrap();
         make_export_text(
             &InProcessSteps::default(),
             Path::new("tsuzuri"),
-            &example("transcript.rb"),
+            script,
             "transcript",
             &input,
             &dir.path().join("work"),
@@ -829,6 +834,36 @@ mod tests {
         let text = example_transcript("sr-example-transcript-long", &srt).await;
 
         assert_eq!(text.split("\n\n").count(), 2);
+    }
+
+    // @behavior SR-047
+    #[tokio::test]
+    async fn leaves_a_segment_without_a_speaker_out_of_the_turn_around_it() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:01,000 --> 00:00:02,000\n內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n";
+
+        assert_eq!(
+            example_transcript("sr-example-transcript-unknown", srt).await,
+            "[00:00:00] Speaker 1\n內容A\n\n[00:00:01]\n內容B\n\n[00:00:02] Speaker 1\n內容C\n"
+        );
+    }
+
+    // @behavior SR-048
+    #[tokio::test]
+    async fn joins_a_segment_without_a_speaker_once_the_example_transcript_is_changed_to() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:01,000 --> 00:00:02,000\n內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n\n4\n00:00:03,000 --> 00:00:04,000\n內容D\n\n5\n00:00:04,000 --> 00:00:05,000\nSpeaker 2: 內容E\n";
+        let source = std::fs::read_to_string(example("transcript.rb")).unwrap();
+        let dir = TempDir::new("sr-example-transcript-join-script");
+        let script = dir.path().join("transcript.rb");
+        std::fs::write(
+            &script,
+            source.replace("JOIN_UNKNOWN = false", "JOIN_UNKNOWN = true"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            transcript_by(&script, "sr-example-transcript-join", srt).await,
+            "[00:00:00] Speaker 1\n內容A，內容B，內容C\n\n[00:00:03]\n內容D\n\n[00:00:04] Speaker 2\n內容E\n"
+        );
     }
 
     // @behavior SR-032

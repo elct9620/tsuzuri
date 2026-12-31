@@ -6,6 +6,9 @@
 # Change these to fit the recording.
 # Whether each turn is headed by the time it starts.
 SHOW_TIME = true
+# Whether a Segment without a Speaker joins the turn of the Speaker on both sides of it. It may be
+# someone else's short reply, which nothing in the text shows once it is joined.
+JOIN_UNKNOWN = false
 # A silence this long starts a new paragraph within a turn.
 PARAGRAPH_PAUSE_MS = 2_000
 # How many characters a paragraph grows to, by the Language of the original: past the first number
@@ -32,6 +35,21 @@ def join_texts(texts, language)
 
     has_punctuation = sentence_end?(whole) || PAUSES.include?(whole[-1])
     "#{whole}#{has_punctuation ? "" : comma}#{text}"
+  end
+end
+
+# Who speaks in each Segment, with JOIN_UNKNOWN taking one without a Speaker as the Speaker's heard
+# both before and after it.
+def speakers_of(segments)
+  speakers = segments.map(&:speaker)
+  return speakers unless JOIN_UNKNOWN
+
+  after = nil
+  next_speakers = speakers.reverse.map { |speaker| after = speaker || after }.reverse
+  before = nil
+  speakers.zip(next_speakers).map do |speaker, next_speaker|
+    before = speaker || before
+    speaker || (before == next_speaker ? before : nil)
   end
 end
 
@@ -67,10 +85,11 @@ end
 
 Tsuzuri.format :transcript, label: "Transcript (by speaker)", extension: "txt" do |snapshot, options|
   segments = snapshot.segments.reject { |segment| segment.texts.empty? }
-  turns = segments.chunk_while { |a, b| a.speaker == b.speaker }
+  turns = segments.zip(speakers_of(segments)).chunk_while { |(_, a), (_, b)| a == b }
 
-  blocks = turns.flat_map do |turn|
-    speaker = options[:speakers] ? turn.first.speaker : nil
+  blocks = turns.flat_map do |pairs|
+    turn = pairs.map(&:first)
+    speaker = options[:speakers] ? pairs.first.last : nil
     name = speaker && (options[:speaker_names][speaker] || speaker)
     heading = [SHOW_TIME ? "[#{clock(turn.first.start_ms)}]" : nil, name].compact.join(" ")
 

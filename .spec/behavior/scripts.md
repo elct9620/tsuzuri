@@ -440,3 +440,21 @@ Diarization leaves a Segment nobody is heard during without a Speaker, even one 
 | Given | the example transcript with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another between `Speaker 1` and `Speaker 2` |
 | When | it writes them |
 | Then | the first is in `Speaker 1`'s turn, and the second stands under its time alone |
+
+## `SR-049` Ending a run at a silence with the example Macro
+
+The Segments a run becomes are proofread and played after it, so a run ends where the talk pauses rather than where the Speaker changes. Texts are joined as the example transcript joins them.
+
+| Step | Statement |
+| --- | --- |
+| Given | `內容A。` and `內容B` of `Speaker 1` one after the other, then `內容C` of `Speaker 1` two seconds later |
+| When | the example Macro merges them |
+| Then | the subtitle holds `內容A。內容B`, then `內容C`, each at its own times |
+
+## `SR-050` Ending a long run with the example Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
+| When | the example Macro merges them |
+| Then | the subtitle holds two Segments |

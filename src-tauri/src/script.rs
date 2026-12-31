@@ -746,6 +746,67 @@ mod tests {
         assert_eq!(cues_of(&dir.path().join("ep01.srt")).len(), 3);
     }
 
+    /// The cues `script`, the example Macro merging runs as a user keeps it, leaves of `srt`.
+    async fn cues_merged_by(
+        script: &Path,
+        name: &str,
+        srt: &str,
+    ) -> Vec<(u64, u64, Option<String>, String)> {
+        let dir = directory_of(name, &[("ep01.srt", srt)]);
+        let current = project_in(&dir);
+        let lock = ModeLock::default();
+        let run = lock.begin(InProcessSteps::default()).await;
+        let mode = MacroMode {
+            tsuzuri: Path::new("tsuzuri"),
+            script,
+            id: "merge_runs",
+            checked_segments: vec![],
+            work: &dir.path().join("work"),
+        };
+        crate::steps::run_mode(
+            &mode,
+            &run,
+            &current,
+            Phases::start("macro", Phase::Preparation),
+        )
+        .await
+        .unwrap();
+        cues_of(&dir.path().join("ep01.srt"))
+    }
+
+    // @behavior SR-049
+    #[tokio::test]
+    async fn ends_a_run_at_a_silence_with_the_example_macro() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A。\n\n2\n00:00:01,000 --> 00:00:02,000\nSpeaker 1: 內容B\n\n3\n00:00:04,000 --> 00:00:05,000\nSpeaker 1: 內容C\n";
+
+        let speaker = Some("Speaker 1".to_string());
+        assert_eq!(
+            cues_merged_by(&example("merge_runs.rb"), "sr-example-merge-pause", srt).await,
+            [
+                (0, 2_000, speaker.clone(), "內容A。內容B".to_string()),
+                (4_000, 5_000, speaker, "內容C".to_string()),
+            ]
+        );
+    }
+
+    // @behavior SR-050
+    #[tokio::test]
+    async fn ends_a_long_run_with_the_example_macro() {
+        let srt: String = (0..30)
+            .map(|at| {
+                format!(
+                    "{}\n00:00:{at:02},000 --> 00:00:{:02},000\nSpeaker 1: 這裡沒有標點符號的\n\n",
+                    at + 1,
+                    at + 1
+                )
+            })
+            .collect();
+
+        let cues = cues_merged_by(&example("merge_runs.rb"), "sr-example-merge-long", &srt).await;
+
+        assert_eq!(cues.len(), 2);
+    }
+
     // @behavior SR-040
     #[tokio::test]
     async fn numbers_each_speakers_segments_with_the_example_export_format() {

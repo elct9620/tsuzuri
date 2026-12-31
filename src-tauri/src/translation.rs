@@ -16,11 +16,14 @@ use crate::transcript::Segment;
 
 mod batching;
 pub mod commands;
+mod dedicated;
 #[cfg(test)]
 pub mod fake_llama;
+mod gguf;
 mod language_model;
 mod llama;
 mod method;
+mod plamo;
 mod prompt;
 mod repair;
 mod resident;
@@ -256,8 +259,9 @@ impl Mode for TranslateMode<'_> {
         let model_settings = model_settings
             .clone()
             .with_project_model(ModelSlot::Translation, source.model.clone());
-        let method = TranslationMethod::LanguageModel;
-        let model = method.served_model(model_settings.ready_path(ModelSlot::Translation)?);
+        let model_path = model_settings.ready_path(ModelSlot::Translation)?;
+        let method = TranslationMethod::from_model_file(&model_path);
+        let model = method.served_model(model_path);
         let ports = run.ports();
         let languages = LanguagePair {
             source: source.language,

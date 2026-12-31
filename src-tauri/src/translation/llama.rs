@@ -332,6 +332,73 @@ impl TranslationModel {
     }
 }
 
+/// llama-server's chat completions, asked with a body of the Model's own making: arguments of its
+/// chat template, which the OpenAI API has no place for.
+pub struct ChatCompletionClient {
+    client: reqwest::Client,
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletion {
+    choices: Vec<ChatCompletionChoice>,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionChoice {
+    message: ChatCompletionMessage,
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionMessage {
+    content: Option<String>,
+}
+
+impl ChatCompletionClient {
+    pub fn new(base_url: &str) -> ChatCompletionClient {
+        ChatCompletionClient {
+            client: reqwest::Client::new(),
+            url: format!("{base_url}/v1/chat/completions"),
+        }
+    }
+
+    /// The text the Model answered `request` with; one it was cut off in the middle of is malformed.
+    pub async fn answer(&self, mut request: serde_json::Value) -> Result<String, AnswerError> {
+        request["model"] = MODEL_NAME.into();
+        log::debug!("line_translation: asking llama-server: {request}");
+        let failed = |error: reqwest::Error| AnswerError::FailedRequest(error.into());
+        let response = self
+            .client
+            .post(&self.url)
+            .json(&request)
+            .send()
+            .await
+            .map_err(failed)?;
+        let status = response.status();
+        let body = response.text().await.map_err(failed)?;
+        if !status.is_success() {
+            return Err(AnswerError::FailedRequest(Failure::LlamaRequest {
+                detail: format!("{status}: {body}"),
+            }));
+        }
+        let completion: ChatCompletion = serde_json::from_str(&body)
+            .map_err(|error| AnswerError::MalformedAnswer(error.to_string()))?;
+        let choice =
+            completion.choices.into_iter().next().ok_or_else(|| {
+                AnswerError::MalformedAnswer("answered without a choice".to_string())
+            })?;
+        if choice.finish_reason.as_deref() == Some("length") {
+            return Err(AnswerError::MalformedAnswer(
+                "answered without coming to an end".to_string(),
+            ));
+        }
+        let text = choice.message.content.unwrap_or_default();
+        log::debug!("line_translation: llama-server answered: {text}");
+        Ok(text.trim().to_string())
+    }
+}
+
 fn request_failure(error: async_openai::error::OpenAIError) -> Failure {
     Failure::LlamaRequest {
         detail: error.to_string(),

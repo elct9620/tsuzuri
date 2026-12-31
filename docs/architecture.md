@@ -212,7 +212,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 |---|---|
 | 專案的用例直接呼叫 `project/files.rs` | 目錄是唯一的儲存 |
 | 尋找元件直接呼叫 `toolchain/detection.rs` | 偵測就是執行元件；測試用 shell 腳本 |
-| 翻譯用例直接使用 `llama.rs` 的 `TranslationModel` 與 `ServerProcess` | 只有一個實作 |
+| 翻譯用例直接使用 `llama.rs` 的客戶端與 `ServerProcess` | 只有一個實作 |
 | 轉錄與辨識自管暫存工作目錄 | 只放中間檔，不屬於專案 |
 | `project/glossary.rs` 同時是規則與 csv 讀寫 | 詞彙表的格式就是它的規則 |
 | `progress.rs` 與 `Progress` 放在同一檔的 `AppHandle` 實作 | 只發兩個事件，放一起最清楚 |
@@ -286,6 +286,9 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | — | `translation` | 應用 | 翻譯用例 |
 | `translation/` | `method` | 應用 | 翻譯方式的選擇 |
 | `translation/` | `language_model` | 應用 | 語言模型的翻譯流程 |
+| `translation/` | `dedicated` | 應用 | 專用模型的 trait 與流程 |
+| `translation/` | `plamo` | 轉接 | PLaMo 的請求與能力 |
+| `translation/` | `gguf` | 轉接 | GGUF metadata |
 | `translation/` | `batching` | 領域 | 分批 |
 | `translation/` | `speaker_labels` | 領域 | 說話者標籤 |
 | `translation/` | `prompt` | 領域 | 請求與回答格式 |

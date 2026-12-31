@@ -233,11 +233,15 @@ A weights file an engine loads, always passed by absolute path, found through th
 
 ### Translation Method
 
-How the translation Model is asked for translations, which follows from the kind of Model it is, never from a setting of its own. A language model is told in a prompt what to translate and how, so it can also look for Split Sentences, keep a Rolling Summary and review itself.
+How the translation Model is asked for translations, which follows from the kind of Model it is, never from a setting of its own. A language model is told in a prompt what to translate and how, so it can also look for Split Sentences, keep a Rolling Summary and review itself. A Translation-Dedicated Model is sent each Segment alone.
 
 #### Rejected
 
 - `Translation Mode` - a Mode is what the user starts on the Current Resource; Translate is one Mode whichever way its Model is asked.
+
+### Translation-Dedicated Model
+
+A translation Model made only to translate, such as PLaMo Translate: it answers any text with its translation and follows no instructions. Its family, recognised from the GGUF metadata of its file, says how it is asked and what it can do.
 
 ### Resident llama-server
 
@@ -245,7 +249,7 @@ The llama-server kept running between translations in router mode, started witho
 
 ### Batch
 
-The Segments one request asks the Model to translate, each sent with its position as an index so every translation in the answer is matched back by index rather than by order.
+The Segments one request asks the Model to translate, each sent with its position as an index so every translation in the answer is matched back by index rather than by order. For a Translation-Dedicated Model, which is asked for one Segment at a time, only the Segments shown as translated together.
 
 ### Split Sentence
 

@@ -247,18 +247,11 @@ impl BatchRepair<'_> {
 
     /// Keeps the best imperfect translation of a line that could not be repaired, or else its original text.
     fn give_up(&mut self, index: usize, text: &str, reason: &str) {
-        match self.imperfect_translations.remove(&index) {
-            Some(imperfect) => {
-                log::warn!("line {index} kept without full compliance ({reason})");
-                self.accepted_translations.insert(index, imperfect);
-            }
-            None => {
-                log::warn!(
-                    "line {index} failed after repair ({reason}), keeping its original text"
-                );
-                self.accepted_translations.insert(index, text.to_string());
-            }
-        }
+        let imperfect_translation = self.imperfect_translations.remove(&index);
+        self.accepted_translations.insert(
+            index,
+            fallback_translation(index, text, imperfect_translation, reason),
+        );
     }
 
     /// Up to the reference line count of accepted lines on each side of `group`, falling back to
@@ -322,8 +315,28 @@ impl BatchRepair<'_> {
     }
 }
 
+/// What line `index` is left with when it could not be repaired: its imperfect translation, or
+/// else its original text.
+pub fn fallback_translation(
+    index: usize,
+    text: &str,
+    imperfect_translation: Option<String>,
+    reason: &str,
+) -> String {
+    match imperfect_translation {
+        Some(imperfect) => {
+            log::warn!("line {index} kept without full compliance ({reason})");
+            imperfect
+        }
+        None => {
+            log::warn!("line {index} failed after repair ({reason}), keeping its original text");
+            text.to_string()
+        }
+    }
+}
+
 /// What a translation is judged to be.
-enum Verdict {
+pub enum Verdict {
     /// Kept as the line's translation.
     Pass,
     /// Wrong beyond keeping: the line falls back to its original text if never repaired.
@@ -341,9 +354,6 @@ fn judge(
 ) -> Vec<(usize, Verdict)> {
     let sources: HashMap<usize, &str> = group.iter().copied().collect();
     let duplicates = duplicated_lines(translations, &sources);
-    let is_leftover_source_checked = languages.target == Language::English;
-    let is_negation_checked =
-        languages.source == Language::TraditionalChinese && languages.target == Language::English;
     translations
         .iter()
         .map(|(index, text)| {
@@ -351,27 +361,43 @@ fn judge(
             let verdict = if duplicates.contains(index) {
                 Verdict::Fault("duplicate of another line's translation".to_string())
             } else if is_placeholder(text) {
-                Verdict::Fault(
-                    "looks like a placeholder or meta-comment, not a translation".to_string(),
-                )
-            } else if is_leftover_source_checked && has_han(source) && has_han(text) {
-                Verdict::Fault("still contains untranslated source-language characters".to_string())
-            } else if let Some(missing) = missing_terms(glossary_terms, source, text) {
-                Verdict::Flaw(format!("must use glossary translation(s): {missing}"))
-            } else if is_negation_checked
-                && has_chinese_negation(source)
-                && !has_english_negation(text)
-            {
-                Verdict::Flaw(
-                    "source contains a negation that seems to be missing from the translation"
-                        .to_string(),
-                )
+                placeholder_fault()
             } else {
-                Verdict::Pass
+                judge_line(source, text, languages, glossary_terms)
             };
             (*index, verdict)
         })
         .collect()
+}
+
+/// Judges a translation by what its `source` line holds.
+pub fn judge_line(
+    source: &str,
+    translation: &str,
+    languages: LanguagePair,
+    glossary_terms: &[(String, String)],
+) -> Verdict {
+    let is_leftover_source_checked = languages.target == Language::English;
+    let is_negation_checked =
+        languages.source == Language::TraditionalChinese && languages.target == Language::English;
+    if is_leftover_source_checked && has_han(source) && has_han(translation) {
+        Verdict::Fault("still contains untranslated source-language characters".to_string())
+    } else if let Some(missing) = missing_terms(glossary_terms, source, translation) {
+        Verdict::Flaw(format!("must use glossary translation(s): {missing}"))
+    } else if is_negation_checked
+        && has_chinese_negation(source)
+        && !has_english_negation(translation)
+    {
+        Verdict::Flaw(
+            "source contains a negation that seems to be missing from the translation".to_string(),
+        )
+    } else {
+        Verdict::Pass
+    }
+}
+
+pub fn placeholder_fault() -> Verdict {
+    Verdict::Fault("looks like a placeholder or meta-comment, not a translation".to_string())
 }
 
 /// Lines whose translation matches another line's although their sources differ: the Model
@@ -405,7 +431,7 @@ fn duplicated_lines(
 }
 
 /// The Translation Glossary's terms whose source appears in any of `group`'s lines.
-fn used_terms(
+pub fn used_terms(
     glossary_terms: &[(String, String)],
     group: &[(usize, &str)],
 ) -> Vec<(String, String)> {
@@ -432,7 +458,7 @@ fn missing_terms(
     (!missing_targets.is_empty()).then(|| missing_targets.join(", "))
 }
 
-fn is_placeholder(text: &str) -> bool {
+pub fn is_placeholder(text: &str) -> bool {
     let text = text.trim();
     text.chars().count() > 2
         && [('[', ']'), ('(', ')'), ('*', '*')]

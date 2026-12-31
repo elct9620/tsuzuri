@@ -133,8 +133,8 @@ pub fn start_resident_llama(app: &AppHandle) {
                 toolchain::find_ready_executables(settings::resolver(&app)?, [toolchain::LLAMA])
                     .await?;
             let model_settings = settings::load_settings(&app)?;
-            let model = TranslationMethod::LanguageModel
-                .served_model(model_settings.ready_path(ModelSlot::Translation)?);
+            let model_path = model_settings.ready_path(ModelSlot::Translation)?;
+            let model = TranslationMethod::from_model_file(&model_path).served_model(model_path);
             let processes = app.state::<Processes>().inner().clone();
             app.state::<ResidentLlama>()
                 .start(

@@ -853,3 +853,13 @@ A model may capitalise a name to start a sentence or for emphasis, which still u
 | Given | a ready llama-server that translates `蝙蝠俠` as `BATMAN` and a Translation Glossary giving `Batman` |
 | When | a Transcript is translated |
 | Then | the line is not asked for again |
+
+## `TL-107` Loading the Model for one request at a time
+
+Requests go out one after another, each with its own lines, so a second slot and a cache of earlier prompts would only take memory from the Model.
+
+| Step | Statement |
+| --- | --- |
+| Given | a chosen translation Model |
+| When | llama-server is started for one translation, or as the Resident llama-server |
+| Then | either way the Model is loaded with one slot, a context of 4096 tokens and no prompt cache in memory |

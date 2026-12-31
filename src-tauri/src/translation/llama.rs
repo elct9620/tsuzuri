@@ -26,10 +26,18 @@ use crate::steps::{Steps, TRANSLATION_STEP};
 /// How long llama-server may take to load its Model before translation gives up.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(180);
 const HEALTH_POLL: Duration = Duration::from_millis(500);
-/// A Batch and its reference lines fit in a small context, which keeps the KV cache inside 4 GB of VRAM.
-pub(super) const CONTEXT_SIZE: &str = "4096";
-/// Subtitles need no reasoning, and a thinking Model spends most of each request on it.
-pub(super) const CHAT_TEMPLATE_KWARGS: &str = r#"{"enable_thinking":false}"#;
+/// What the translation Model is loaded with, each option by its long name: the argument
+/// llama-server takes with `--` before it, and the key the Resident llama-server's preset takes.
+pub(super) const MODEL_OPTIONS: [(&str, &str); 4] = [
+    // A Batch and its reference lines fit in a small context, which keeps the KV cache inside 4 GB of VRAM.
+    ("ctx-size", "4096"),
+    // Requests go out one at a time, so the whole context serves one.
+    ("parallel", "1"),
+    // Prompts dropped from the context are never asked for again, and keeping them takes up to 8 GB of memory.
+    ("cache-ram", "0"),
+    // Subtitles need no reasoning, and a thinking Model spends most of each request on it.
+    ("chat-template-kwargs", r#"{"enable_thinking":false}"#),
+];
 /// The name every request asks for, which the Resident llama-server's preset gives the translation Model.
 pub(super) const MODEL_NAME: &str = "tsuzuri";
 
@@ -43,19 +51,19 @@ pub(super) fn base_url(port: u16) -> String {
 
 /// How llama-server is started for one translation: the Model, on a local `port`, answering no one else.
 pub fn server_args(model: &Path, port: u16) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "-m".to_string(),
         model.to_string_lossy().into_owned(),
         "--host".to_string(),
         HOST.to_string(),
         "--port".to_string(),
         port.to_string(),
-        "-c".to_string(),
-        CONTEXT_SIZE.to_string(),
-        "--chat-template-kwargs".to_string(),
-        CHAT_TEMPLATE_KWARGS.to_string(),
         "--no-webui".to_string(),
-    ]
+    ];
+    for (name, value) in MODEL_OPTIONS {
+        args.extend([format!("--{name}"), value.to_string()]);
+    }
+    args
 }
 
 /// A port the OS just handed out and released; llama-server binds it moments later.

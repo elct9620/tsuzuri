@@ -337,7 +337,7 @@ App 不在執行時下載元件。內建變體放在 `components/<元件>/<變�
 | 對象 | 授權 | 做法 |
 |---|---|---|
 | whisper.cpp、llama.cpp | MIT | 收進授權頁 |
-| llama 編入的函式庫 | MIT | 收進授權頁 |
+| llama 編入的函式庫 | MIT、BSD、Apache-2.0 | 收進授權頁 |
 | ffmpeg | LGPL 2.1+ | 收進授權頁、附原始程式碼 |
 | Windows 的 DLL | GCC 例外等 | 收進授權頁 |
 | Rust 相依套件 | 見 `deny.toml` | cargo-deny 檢查 |
@@ -630,7 +630,6 @@ whisper.cpp 不支援說話者辨識，所以轉錄之後另外辨識。辨識�
 | 介面 | OpenAI 相容的 chat completions，以 async-openai 送出 |
 | 內容 | 一批句子，各帶 index |
 | 回應 | 以 JSON schema 限定格式，依 index 對回各句 |
-| 思考模式 | 以 `chat-template-kwargs` 關閉，翻字幕用不到 |
 
 | 常駐 | 做法 |
 |---|---|
@@ -641,7 +640,16 @@ whisper.cpp 不支援說話者辨識，所以轉錄之後另外辨識。辨識�
 | 關掉常駐 | 每次翻譯才啟動 |
 | router 意外結束 | 下一次翻譯重新啟動 |
 
-請求附上前一批最後幾句的原文與譯文當參考。preset 記模型路徑、context 4096 與關閉思考，換模型時重讀；context 固定避免撐爆 VRAM。常駐省下啟動與關閉行程，router 不載入模型時不佔記憶體。
+請求附上前一批最後幾句的原文與譯文當參考。preset 記模型路徑與載入參數，換模型時重讀。常駐省下啟動與關閉行程，router 不載入模型時不佔記憶體。
+
+| 載入參數 | 值 | 理由 |
+|---|---|---|
+| `ctx-size` | 4096 | 避免撐爆 VRAM |
+| `parallel` | 1 | 一次只送一個請求 |
+| `cache-ram` | 0 | 不留用不到的提示，省下記憶體 |
+| `chat-template-kwargs` | 關閉思考 | 翻字幕用不到 |
+
+常駐與每次啟動用同一組載入參數。`cache-ram` 預設會用到 8 GB 主記憶體，而每個請求的內容都不同，留著也用不到。
 
 ### 9.2 分批
 

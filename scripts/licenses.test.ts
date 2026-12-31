@@ -197,7 +197,7 @@ describe("licenses", () => {
     const vendor = mkdtempSync(join(tmpdir(), "vendor-"));
     const variant = join(vendor, "llama", "metal");
     mkdirSync(join(variant, "licenses", "cpp-httplib"), { recursive: true });
-    writeFileSync(join(variant, "VERSION"), "b11149\n");
+    writeFileSync(join(variant, "VERSION"), "b13837\n");
     writeFileSync(
       join(variant, "licenses", "cpp-httplib", "LICENSE"),
       "The MIT License <httplib>",
@@ -209,7 +209,7 @@ describe("licenses", () => {
     });
 
     expect(notice).toContain(
-      "<h3>llama metal b11149</h3>\n<h4>cpp-httplib</h4><pre>The MIT License &lt;httplib&gt;</pre>",
+      "<h3>llama metal b13837</h3>\n<h4>cpp-httplib</h4><pre>The MIT License &lt;httplib&gt;</pre>",
     );
   });
 

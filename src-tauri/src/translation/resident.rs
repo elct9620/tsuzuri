@@ -8,8 +8,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::llama::{
-    base_url, free_port, wait_until_ready, ServerProcess, CHAT_TEMPLATE_KWARGS, CONTEXT_SIZE, HOST,
-    MODEL_NAME,
+    base_url, free_port, wait_until_ready, ServerProcess, HOST, MODEL_NAME, MODEL_OPTIONS,
 };
 use crate::failure::Failure;
 use crate::steps::Steps;
@@ -202,10 +201,14 @@ impl ResidentLlama {
     }
 }
 
-/// The preset naming the translation Model, loaded with the context and chat template every translation uses.
+/// The preset naming the translation Model, loaded with the options every translation uses.
 fn preset_text(model: &Path) -> String {
+    let options: String = MODEL_OPTIONS
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}\n"))
+        .collect();
     format!(
-        "version = 1\n\n[{MODEL_NAME}]\nmodel = {}\nc = {CONTEXT_SIZE}\nchat-template-kwargs = {CHAT_TEMPLATE_KWARGS}\n",
+        "version = 1\n\n[{MODEL_NAME}]\nmodel = {}\n{options}",
         model.display()
     )
 }
@@ -308,6 +311,7 @@ mod tests {
 
     use tokio::sync::mpsc::{channel, Sender};
 
+    use super::super::llama::server_args;
     use super::*;
     use crate::steps::StepEvent;
     use crate::test_support::TempDir;
@@ -473,6 +477,28 @@ mod tests {
         let text = std::fs::read_to_string(preset).unwrap();
         assert!(text.contains(&format!("[tsuzuri]\nmodel = {}", fixture.model().display())));
         assert!(!fixture.log().contains(&"load".to_string()));
+    }
+
+    // @behavior TL-107
+    #[test]
+    fn loads_the_model_with_the_same_options_either_way() {
+        let model = Path::new("qwen3-4b.gguf");
+
+        let args = server_args(model, 8080).join(" ");
+        let preset = preset_text(model);
+
+        for (argument, line) in [
+            ("--ctx-size 4096", "ctx-size = 4096\n"),
+            ("--parallel 1", "parallel = 1\n"),
+            ("--cache-ram 0", "cache-ram = 0\n"),
+            (
+                r#"--chat-template-kwargs {"enable_thinking":false}"#,
+                "chat-template-kwargs = {\"enable_thinking\":false}\n",
+            ),
+        ] {
+            assert!(args.contains(argument), "{args}");
+            assert!(preset.contains(line), "{preset}");
+        }
     }
 
     // @behavior TL-068

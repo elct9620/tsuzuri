@@ -45,9 +45,9 @@ A Bundled Variant keeps, beside its programs, the license files of everything th
 
 | Step | Statement |
 | --- | --- |
-| Given | the `metal` Variant of `llama` at `b11149`, keeping the `LICENSE` of `cpp-httplib` |
+| Given | the `metal` Variant of `llama` at `b13837`, keeping the `LICENSE` of `cpp-httplib` |
 | When | the License Notice is written |
-| Then | it names `llama` `metal` `b11149`, and under it `cpp-httplib` beside the text of that file |
+| Then | it names `llama` `metal` `b13837`, and under it `cpp-httplib` beside the text of that file |
 
 ## `LC-006` Carrying each crate's license with the crates it covers
 

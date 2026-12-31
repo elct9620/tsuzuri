@@ -284,6 +284,8 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `project/` | `recent` | 應用、轉接 | 最近的專案與設定檔 |
 | `project/` | `requested_srt` | 介面 | 系統要開的 SRT |
 | — | `translation` | 應用 | 翻譯用例 |
+| `translation/` | `method` | 應用 | 翻譯方式的選擇 |
+| `translation/` | `language_model` | 應用 | 語言模型的翻譯流程 |
 | `translation/` | `batching` | 領域 | 分批 |
 | `translation/` | `speaker_labels` | 領域 | 說話者標籤 |
 | `translation/` | `prompt` | 領域 | 請求與回答格式 |

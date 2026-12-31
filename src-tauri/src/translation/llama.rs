@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,18 +26,40 @@ use crate::steps::{Steps, TRANSLATION_STEP};
 /// How long llama-server may take to load its Model before translation gives up.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(180);
 const HEALTH_POLL: Duration = Duration::from_millis(500);
-/// What the translation Model is loaded with, each option by its long name: the argument
-/// llama-server takes with `--` before it, and the key the Resident llama-server's preset takes.
-pub(super) const MODEL_OPTIONS: [(&str, &str); 4] = [
-    // A Batch and its reference lines fit in a small context, which keeps the KV cache inside 4 GB of VRAM.
-    ("ctx-size", "4096"),
-    // Requests go out one at a time, so the whole context serves one.
-    ("parallel", "1"),
-    // Prompts dropped from the context are never asked for again, and keeping them takes up to 8 GB of memory.
-    ("cache-ram", "0"),
-    // Subtitles need no reasoning, and a thinking Model spends most of each request on it.
-    ("chat-template-kwargs", r#"{"enable_thinking":false}"#),
-];
+/// What a translation Model is loaded with besides its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerOptions {
+    /// What the Model's chat template is given with every request, as JSON.
+    pub chat_template_kwargs: Option<&'static str>,
+}
+
+impl ServerOptions {
+    /// Each option by its long name: the argument llama-server takes with `--` before it, and the
+    /// key the Resident llama-server's preset takes.
+    fn entries(&self) -> Vec<(&'static str, &'static str)> {
+        let mut options = vec![
+            // A request fits in a small context, which keeps the KV cache inside 4 GB of VRAM.
+            ("ctx-size", "4096"),
+            // Requests go out one at a time, so the whole context serves one.
+            ("parallel", "1"),
+            // No prompt is asked again, and keeping those dropped from the context takes up to 8 GB of memory.
+            ("cache-ram", "0"),
+        ];
+        options.extend(
+            self.chat_template_kwargs
+                .map(|kwargs| ("chat-template-kwargs", kwargs)),
+        );
+        options
+    }
+}
+
+/// The Model llama-server serves for translation, and what it is loaded with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServedModel {
+    pub path: PathBuf,
+    pub options: ServerOptions,
+}
+
 /// The name every request asks for, which the Resident llama-server's preset gives the translation Model.
 pub(super) const MODEL_NAME: &str = "tsuzuri";
 
@@ -50,20 +72,34 @@ pub(super) fn base_url(port: u16) -> String {
 }
 
 /// How llama-server is started for one translation: the Model, on a local `port`, answering no one else.
-pub fn server_args(model: &Path, port: u16) -> Vec<String> {
+pub fn server_args(model: &ServedModel, port: u16) -> Vec<String> {
     let mut args = vec![
         "-m".to_string(),
-        model.to_string_lossy().into_owned(),
+        model.path.to_string_lossy().into_owned(),
         "--host".to_string(),
         HOST.to_string(),
         "--port".to_string(),
         port.to_string(),
         "--no-webui".to_string(),
     ];
-    for (name, value) in MODEL_OPTIONS {
+    for (name, value) in model.options.entries() {
         args.extend([format!("--{name}"), value.to_string()]);
     }
     args
+}
+
+/// The preset of a Resident llama-server naming the translation Model, loaded as `server_args` loads it.
+pub(super) fn preset_text(model: &ServedModel) -> String {
+    let options: String = model
+        .options
+        .entries()
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}\n"))
+        .collect();
+    format!(
+        "version = 1\n\n[{MODEL_NAME}]\nmodel = {}\n{options}",
+        model.path.display()
+    )
 }
 
 /// A port the OS just handed out and released; llama-server binds it moments later.

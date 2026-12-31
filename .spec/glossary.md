@@ -231,6 +231,14 @@ Taking the first Bundled Variant, in the Build Manifest's order for the platform
 
 A weights file an engine loads, always passed by absolute path, found through the Model Source its Model Slot holds.
 
+### Translation Method
+
+How the translation Model is asked for translations, which follows from the kind of Model it is, never from a setting of its own. A language model is told in a prompt what to translate and how, so it can also look for Split Sentences, keep a Rolling Summary and review itself.
+
+#### Rejected
+
+- `Translation Mode` - a Mode is what the user starts on the Current Resource; Translate is one Mode whichever way its Model is asked.
+
 ### Resident llama-server
 
 The llama-server kept running between translations in router mode, started without a Model: a translation loads the translation Model into it, and it frees the Model again a chosen number of seconds after the translation ends, or at once when a transcription or a diarization starts, so only one Model is loaded at a time.

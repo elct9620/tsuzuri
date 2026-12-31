@@ -4,6 +4,7 @@ use crate::test_support::mode_app;
 
 use tauri::Manager;
 
+use super::language_model::translate_segments;
 use super::*;
 use crate::model_source::ModelSource;
 use crate::processes::{AppPorts, Processes};
@@ -36,6 +37,7 @@ async fn detect_and_translate(llama: &FakeLlama, job: &TranslationJob<'_>) -> Ve
 
 fn job(segments: &[Segment]) -> TranslationJob<'_> {
     TranslationJob {
+        method: &TranslationMethod::LanguageModel,
         segments,
         languages: japanese_pair(),
         settings: TranslationSettings::default(),

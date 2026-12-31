@@ -663,6 +663,19 @@ mod tests {
             .join(name)
     }
 
+    /// A copy of the example `name` with `JOIN_UNKNOWN` turned on, as a user would change it.
+    fn example_joining_unknown(name: &str) -> (TempDir, PathBuf) {
+        let source = std::fs::read_to_string(example(name)).unwrap();
+        let dir = TempDir::new(&format!("sr-example-joining-{name}"));
+        let script = dir.path().join(name);
+        std::fs::write(
+            &script,
+            source.replace("JOIN_UNKNOWN = false", "JOIN_UNKNOWN = true"),
+        )
+        .unwrap();
+        (dir, script)
+    }
+
     /// The Segments `subtitle` holds, by times, Speaker and text.
     fn cues_of(subtitle: &Path) -> Vec<(u64, u64, Option<String>, String)> {
         Transcript::from_srt(&std::fs::read_to_string(subtitle).unwrap())
@@ -807,6 +820,22 @@ mod tests {
         assert_eq!(cues.len(), 2);
     }
 
+    // @behavior SR-051
+    #[tokio::test]
+    async fn merges_a_segment_without_a_speaker_once_the_example_macro_is_changed_to() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:01,000 --> 00:00:02,000\n內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n\n4\n00:00:03,000 --> 00:00:04,000\n內容D\n";
+        let (_dir, script) = example_joining_unknown("merge_runs.rb");
+
+        let speaker = Some("Speaker 1".to_string());
+        assert_eq!(
+            cues_merged_by(&script, "sr-example-merge-join", srt).await,
+            [
+                (0, 3_000, speaker, "內容A，內容B，內容C".to_string()),
+                (3_000, 4_000, None, "內容D".to_string()),
+            ]
+        );
+    }
+
     // @behavior SR-040
     #[tokio::test]
     async fn numbers_each_speakers_segments_with_the_example_export_format() {
@@ -912,14 +941,7 @@ mod tests {
     #[tokio::test]
     async fn joins_a_segment_without_a_speaker_once_the_example_transcript_is_changed_to() {
         let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:01,000 --> 00:00:02,000\n內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n\n4\n00:00:03,000 --> 00:00:04,000\n內容D\n\n5\n00:00:04,000 --> 00:00:05,000\nSpeaker 2: 內容E\n";
-        let source = std::fs::read_to_string(example("transcript.rb")).unwrap();
-        let dir = TempDir::new("sr-example-transcript-join-script");
-        let script = dir.path().join("transcript.rb");
-        std::fs::write(
-            &script,
-            source.replace("JOIN_UNKNOWN = false", "JOIN_UNKNOWN = true"),
-        )
-        .unwrap();
+        let (_dir, script) = example_joining_unknown("transcript.rb");
 
         assert_eq!(
             transcript_by(&script, "sr-example-transcript-join", srt).await,

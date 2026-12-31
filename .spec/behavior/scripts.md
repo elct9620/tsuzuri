@@ -458,3 +458,11 @@ The Segments a run becomes are proofread and played after it, so a run ends wher
 | Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
 | When | the example Macro merges them |
 | Then | the subtitle holds two Segments |
+
+## `SR-051` Merging a Segment without a Speaker when the example Macro is changed to
+
+| Step | Statement |
+| --- | --- |
+| Given | the example Macro with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another after them |
+| When | it merges them |
+| Then | the first is merged into `Speaker 1`'s Segment, and the last stays as it is |

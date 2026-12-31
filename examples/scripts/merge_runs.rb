@@ -4,6 +4,9 @@
 # can still be edited and played by Segment. With Segments checked, only the checked ones are merged.
 
 # Change these to fit the recording.
+# Whether a Segment without a Speaker joins the run of the Speaker on both sides of it. It may be
+# someone else's short reply, which nothing in the subtitle shows once it is merged.
+JOIN_UNKNOWN = false
 # A silence this long ends a run.
 RUN_PAUSE_MS = 2_000
 # How many characters a merged Segment grows to, by the Language of the original: past the first number
@@ -30,6 +33,21 @@ def join_texts(texts, language)
 
     has_punctuation = sentence_end?(whole) || PAUSES.include?(whole[-1])
     "#{whole}#{has_punctuation ? "" : comma}#{text}"
+  end
+end
+
+# Who speaks in each Segment, with JOIN_UNKNOWN taking one without a Speaker as the Speaker's heard
+# both before and after it.
+def speakers_of(segments)
+  speakers = segments.map(&:speaker)
+  return speakers unless JOIN_UNKNOWN
+
+  after = nil
+  next_speakers = speakers.reverse.map { |speaker| after = speaker || after }.reverse
+  before = nil
+  speakers.zip(next_speakers).map do |speaker, next_speaker|
+    before = speaker || before
+    speaker || (before == next_speaker ? before : nil)
   end
 end
 
@@ -60,7 +78,7 @@ end
 Tsuzuri.macro :merge_runs, label: "Merge a Speaker's runs" do |context|
   context.edit do |snapshot|
     segments = snapshot.segments
-    speakers = segments.map(&:speaker)
+    speakers = speakers_of(segments)
     targets = snapshot.checked.empty? ? (0...segments.size).to_a : snapshot.checked
     runs_of(segments, speakers, targets, snapshot.primary).map do |run|
       next segments[run.first] if run.size == 1
@@ -71,6 +89,7 @@ Tsuzuri.macro :merge_runs, label: "Merge a Speaker's runs" do |context|
       end
       merged_segments.first.with(
         end_ms: merged_segments.map(&:end_ms).max,
+        speaker: speakers[run.first],
         texts: texts.compact
       )
     end

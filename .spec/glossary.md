@@ -373,7 +373,7 @@ A way of writing out the Current Resource that a Script registers with an id, a 
 
 ### Macro
 
-A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History. A Macro runs as a Mode, and cancelling it ends its process while the steps already done stay.
+A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
 
 #### Rejected
 

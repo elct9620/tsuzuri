@@ -103,13 +103,15 @@ An Export Format takes over the whole output, so what it returns is what is save
 | When | it writes a Snapshot holding `你好` |
 | Then | the text is `001 你好 2` |
 
-## `SR-011` Handing back the Segments each edit of a Macro returns
+## `SR-011` Stopping a Macro at the Segments its edit returns
+
+A Macro waits at each edit until Tsuzuri has written it, so what follows starts from what is there.
 
 | Step | Statement |
 | --- | --- |
 | Given | a Macro whose edit merges two Segments of one Speaker into one, joining their texts with `，` |
 | When | it runs on those two Segments |
-| Then | its one edit holds one Segment from the first start to the last end with the joined text |
+| Then | it stops at an edit holding one Segment from the first start to the last end with the joined text, and ends once that is written |
 
 ## `SR-012` Refusing an edit that returns something other than Segments
 
@@ -466,3 +468,65 @@ The Segments a run becomes are proofread and played after it, so a run ends wher
 | Given | the example Macro with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another after them |
 | When | it merges them |
 | Then | the first is merged into `Speaker 1`'s Segment, and the last stays as it is |
+
+## `SR-052` Handing the next edit what the one before left
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro with two edits, stopped at the first |
+| When | the first is written, leaving the Segments `A` and `B` |
+| Then | the second edit reads `A` and `B` |
+
+## `SR-053` Keeping the edits before a Macro fails
+
+A later step can take minutes, so its failure does not throw away what the steps before it finished.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with Segments `你好` and `世界`, and a Macro whose edit keeps the first and which then raises `boom` |
+| When | the Macro runs |
+| Then | it fails with the message `boom`, and the subtitle holds `你好` alone |
+
+## `SR-054` Undoing the edits of a Macro one at a time
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro run on two Segments, whose first edit left one and whose second left none |
+| When | the change is undone twice |
+| Then | the first undo brings back one Segment, and the second both |
+
+## `SR-055` Letting a Script go on from an edit that was refused
+
+A refused edit raises `Tsuzuri::Error` where it was called, with the reason as its message.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro whose edit returns a Segment ending before it starts, and which rescues the error with an edit writing its message as a text |
+| When | the Macro runs |
+| Then | the subtitle holds `invalid-times (number: 1)` |
+
+## `SR-056` Failing a Macro as the edit it did not rescue
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro whose edit returns a Segment ending before it starts |
+| When | the Macro runs |
+| Then | it fails naming the first Segment, as an edit refused is shown to the user |
+
+## `SR-057` Keeping the edits before a Macro is cancelled
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro still running after its edit left one Segment of two |
+| When | it is cancelled |
+| Then | its Step is stopped, and the subtitle holds that one Segment |
+
+## `SR-058` Keeping a subtitle's text out of what a Macro writes to its output
+
+What a Component writes to its output is logged, so a Macro says there only that it asks for something.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro whose edit returns the Segment `你好` |
+| When | the app starts itself as `script macro` on it |
+| Then | its output is the line `request` alone, and the request file holds `你好` |

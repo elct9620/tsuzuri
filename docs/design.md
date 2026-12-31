@@ -1644,11 +1644,30 @@ context.run(:merge_runs)                  # another macro
 | 情況 | 結果 |
 |---|---|
 | 對話方塊停用的條件 | 丟出 `Tsuzuri::Error` |
+| 編輯不合規則 | 丟出 `Tsuzuri::Error`，帶原因 |
 | 任務失敗 | 丟出 `Tsuzuri::Error`，帶原因 |
 | 使用者取消 | 結束子行程，已完成的步驟留著 |
-| 沒接住的錯誤 | 結束巨集，以通知告知 |
+| 沒接住的錯誤 | 結束巨集並通知，已完成的步驟留著 |
 
 參數對應對話方塊可改的項目，唯讀的沿用專案設定。巨集呼叫的任務在巨集自己的輪次裡執行，中途不再確認覆蓋，每步各算一步復原。
+
+#### 14.11.1 來回
+
+巨集的區塊跑在 mruby 的 Fiber 裡，呼叫動作就離開，等 App 做完再從原處接著跑。
+
+```
+  child (Script in a Fiber)                 App (MacroMode)
+  context.edit ─── request.json, a line ──▶ check, write, one undo step
+  goes on      ◀── answer.json, a line ──── new Snapshot, or the reason refused
+```
+
+| 選擇 | 原因 |
+|---|---|
+| 用 Fiber 離開 | 腳本仍然沒有 IO |
+| 內容走工作目錄的檔案 | 子行程的輸出會寫進 log |
+| 寫完才回答 | 下一步讀到寫好的字幕 |
+
+`sort`、`index` 這類由 C 呼叫區塊的方法不能離開 Fiber，在裡面呼叫動作會丟出 `FiberError`。
 
 ### 14.12 匯出格式
 

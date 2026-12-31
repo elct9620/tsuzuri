@@ -503,11 +503,12 @@ impl CurrentProject {
         checked_segments: Vec<usize>,
     ) -> Result<(MacroTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
-        let project = held_project.project.as_mut().ok_or(Failure::NoProject)?;
+        let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
+        let name = project.current()?.name.clone();
         let target = MacroTarget {
             directory: project.directory.clone(),
-            name: project.current()?.name.clone(),
-            snapshot: project.script_snapshot(checked_segments)?,
+            snapshot: project.script_snapshot(&name, checked_segments)?,
+            name,
         };
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
@@ -518,13 +519,14 @@ impl CurrentProject {
     }
 
     /// Writes the Segments one edit of the Macro running on `target` returned, as one step of the
-    /// Undo History; refused once the Resource is no longer current, as the edit replaces what
-    /// the editor shows.
+    /// Undo History, answering the Snapshot of what was written, with no Segment checked, as those
+    /// checked have moved; refused once the Resource is no longer current, as the edit replaces
+    /// what the editor shows.
     pub fn write_macro_edit(
         &self,
         target: &MacroTarget,
         segments: &[SnapshotSegment],
-    ) -> Result<(), Failure> {
+    ) -> Result<Snapshot, Failure> {
         let mut held_project = self.lock();
         let project = held_project
             .project
@@ -534,7 +536,23 @@ impl CurrentProject {
             })
             .ok_or(Failure::NoResource)?;
         project.refuse_changed_elsewhere()?;
-        project.make_undoable_change(|project| project.replace_segments(segments))
+        project.make_undoable_change(|project| project.replace_segments(segments))?;
+        project.script_snapshot(&target.name, vec![])
+    }
+
+    /// The Snapshot of the Resource the Macro running on `target` started on as its files are now,
+    /// whichever Resource is current, with the Checked Segments at `checked_segments`.
+    pub fn macro_snapshot(
+        &self,
+        target: &MacroTarget,
+        checked_segments: Vec<usize>,
+    ) -> Result<Snapshot, Failure> {
+        self.lock()
+            .project
+            .as_ref()
+            .filter(|project| project.directory == target.directory)
+            .ok_or(Failure::NoResource)?
+            .script_snapshot(&target.name, checked_segments)
     }
 
     /// Holds the Current Resource for a diarization to write, answering its media file and the
@@ -1006,7 +1024,9 @@ impl CurrentProject {
     /// The Snapshot a Script reads of the Current Resource, with the Checked Segments at
     /// `checked_segments`.
     pub fn script_snapshot(&self, checked_segments: Vec<usize>) -> Result<Snapshot, Failure> {
-        self.update_project(|project| project.script_snapshot(checked_segments))
+        self.read_project(|project| {
+            project.script_snapshot(&project.current()?.name, checked_segments)
+        })
     }
 
     /// What an Export Format is handed of the Current Resource, with the export options.
@@ -1015,7 +1035,7 @@ impl CurrentProject {
         has_speakers: bool,
         has_blank_lines: bool,
     ) -> Result<ExportInput, Failure> {
-        self.update_project(|project| project.export_input(has_speakers, has_blank_lines))
+        self.read_project(|project| project.export_input(has_speakers, has_blank_lines))
     }
 
     pub fn export_format_path(&self, extension: &str) -> Result<PathBuf, Failure> {

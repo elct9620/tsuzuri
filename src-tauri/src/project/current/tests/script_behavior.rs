@@ -19,7 +19,7 @@ fn returned_segment(start_ms: u64, end_ms: u64, texts: &[(Language, &str)]) -> S
 /// Writes `segments` as one edit of a Macro run on the Current Resource of `current`.
 fn write_edit(current: &CurrentProject, segments: &[SnapshotSegment]) -> Result<(), Failure> {
     let (target, _hold) = current.hold_for_macro(vec![]).unwrap();
-    current.write_macro_edit(&target, segments)
+    current.write_macro_edit(&target, segments).map(|_| ())
 }
 
 fn greeting_project_in(dir: &TempDir) -> CurrentProject {

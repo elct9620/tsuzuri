@@ -13,13 +13,15 @@ use tauri_specta::Event;
 use crate::failure::Failure;
 use crate::progress::{enter, Progress};
 use crate::project::{CurrentProject, MacroTarget, ResourceHold};
-use crate::steps::{run_step, Mode, ModeRun, Steps, WorkDir, SCRIPT_STEP};
+use crate::steps::{run_step, Mode, ModeRun, RunningStep, Steps, WorkDir, SCRIPT_STEP};
 use crate::timing::{Phase, Phases};
+use exchange::{MacroAnswer, MacroExchange, MacroRequest, ANSWER_LINE};
 use registry::{ApiVersion, Registration, ScriptFailure};
-use snapshot::{ExportInput, SnapshotSegment};
+use snapshot::ExportInput;
 use subcommand::SCRIPT_ARGUMENT;
 
 pub mod commands;
+pub mod exchange;
 pub mod interpreter;
 pub mod registry;
 pub mod snapshot;
@@ -228,19 +230,25 @@ fn script_failure(failure: Failure) -> ScriptFailure {
     }
 }
 
-/// The arguments that start the script Step in `mode` on `script`.
-fn step_args(mode: &str, script: &Path, id: &str, input: &Path, output: &Path) -> Vec<String> {
+/// The arguments that start the script Step in `mode` on `script`, with the `files` it works through.
+fn step_args<const N: usize>(
+    mode: &str,
+    script: &Path,
+    id: &str,
+    files: [&Path; N],
+) -> Vec<String> {
     [SCRIPT_ARGUMENT, mode]
         .map(String::from)
         .into_iter()
         .chain(std::iter::once(script.to_string_lossy().into_owned()))
         .chain(std::iter::once(id.to_string()))
-        .chain([input, output].map(|arg| arg.to_string_lossy().into_owned()))
+        .chain(files.map(|file| file.to_string_lossy().into_owned()))
         .collect()
 }
 
-/// Runs the Macro `id` of `script` on the Current Resource, holding every subtitle of it, and
-/// writes each edit it returns in turn, each as one step of the Undo History.
+/// Runs the Macro `id` of `script` on the Current Resource, holding every subtitle of it. The
+/// Macro stops at each thing it asks for until it is carried out, so what it wrote before failing
+/// or being cancelled stays, each edit one step of the Undo History.
 pub struct MacroMode<'a> {
     pub tsuzuri: &'a Path,
     pub script: &'a Path,
@@ -270,31 +278,82 @@ impl Mode for MacroMode<'_> {
     ) -> Result<(), Failure> {
         let ports = run.ports();
         run.keep(WorkDir::try_new(self.work)?);
-        let input = self.work.join("snapshot.json");
-        let output = self.work.join("edits.json");
-        std::fs::write(
-            &input,
-            serde_json::to_vec(&target.snapshot).map_err(internal_failure)?,
-        )?;
+        let exchange = MacroExchange::new(self.work);
+        exchange.write_snapshot(&target.snapshot)?;
         enter(ports, &mut phases, Phase::Script);
-        run_step(
-            ports,
-            SCRIPT_STEP,
-            self.tsuzuri,
-            &step_args("macro", self.script, self.id, &input, &output),
-            |_| {},
-            |_| {},
-        )
-        .await
-        .map_err(|failure| Failure::from(script_failure(failure)))?;
-        let edits: Vec<Vec<SnapshotSegment>> =
-            serde_json::from_slice(&std::fs::read(&output)?).map_err(internal_failure)?;
-        for segments in &edits {
-            project.write_macro_edit(&target, segments)?;
+        let args = step_args("macro", self.script, self.id, [self.work]);
+        let mut step = RunningStep::start(ports, SCRIPT_STEP, self.tsuzuri, &args)?;
+        let mut snapshot = target.snapshot.clone();
+        let mut last_refusal = None;
+        while step
+            .next_stdout_line(|_| {})
+            .await
+            .map_err(script_failure)?
+            .is_some()
+        {
+            let outcome = match exchange.request()? {
+                MacroRequest::Edit { segments } => project.write_macro_edit(&target, &segments),
+                MacroRequest::EndRefused => {
+                    return Err(last_refusal.unwrap_or_else(|| Failure::Internal {
+                        detail: "a Macro ended with a refusal it was never answered".to_string(),
+                    }))
+                }
+            };
+            let refusal = match outcome {
+                Ok(written_snapshot) => {
+                    snapshot = written_snapshot;
+                    ports.announce_project();
+                    None
+                }
+                Err(failure) => {
+                    // A Script that rescues this goes on from what the other program wrote.
+                    if failure == Failure::ChangedElsewhere {
+                        snapshot = project.macro_snapshot(&target, vec![])?;
+                    }
+                    let reason = refusal_reason(&failure);
+                    last_refusal = Some(failure);
+                    Some(reason)
+                }
+            };
+            exchange.write_answer(&MacroAnswer {
+                snapshot: snapshot.clone(),
+                refusal,
+            })?;
+            step.write_line(ANSWER_LINE)?;
         }
-        ports.announce_project();
         Ok(())
     }
+}
+
+/// Why `failure` refused what a Macro asked for, as its Script reads it: the code the webview words
+/// it by, then the data beside it, as in `unordered-times (number: 2)`.
+fn refusal_reason(failure: &Failure) -> String {
+    let value = match failure {
+        Failure::Script { failure } => serde_json::to_value(failure),
+        other => serde_json::to_value(other),
+    };
+    let Ok(serde_json::Value::Object(mut fields)) = value else {
+        return format!("{failure:?}");
+    };
+    let code = ["code", "kind"]
+        .iter()
+        .find_map(|key| fields.shift_remove(*key))
+        .map_or_else(String::new, |code| json_text(&code));
+    if fields.is_empty() {
+        return code;
+    }
+    let data: Vec<String> = fields
+        .iter()
+        .map(|(key, value)| format!("{key}: {}", json_text(value)))
+        .collect();
+    format!("{code} ({})", data.join(", "))
+}
+
+/// `value` as text, a string without its quotes.
+fn json_text(value: &serde_json::Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_string)
 }
 
 /// The text the Export Format `id` of `script` makes of `input`, run by `tsuzuri` through
@@ -318,7 +377,7 @@ pub async fn make_export_text(
         steps,
         SCRIPT_STEP,
         tsuzuri,
-        &step_args("format", script, id, &input_path, &output),
+        &step_args("format", script, id, [&input_path, &output]),
         |_| {},
         |_| {},
     )
@@ -335,6 +394,7 @@ fn internal_failure(error: serde_json::Error) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -352,6 +412,8 @@ mod tests {
     #[derive(Default)]
     struct InProcessSteps {
         started: AtomicUsize,
+        /// The input of each script Step started, by its PID.
+        inputs: Mutex<Vec<std::io::PipeWriter>>,
         stopped: AtomicUsize,
         is_hanging: bool,
         hanging: Mutex<Vec<Sender<StepEvent>>>,
@@ -365,28 +427,61 @@ mod tests {
         ) -> Result<(Receiver<StepEvent>, u32), String> {
             self.started.fetch_add(1, Ordering::SeqCst);
             let (events, receiver) = channel(16);
+            let (stdin, input) = std::io::pipe().unwrap();
+            let pid = {
+                let mut inputs = self.inputs.lock().unwrap();
+                inputs.push(input);
+                inputs.len() as u32 - 1
+            };
             if self.is_hanging {
                 self.hanging.lock().unwrap().push(events);
-                return Ok((receiver, 0));
+                return Ok((receiver, pid));
             }
             let args: Vec<String> = std::iter::once("tsuzuri".to_string())
                 .chain(args.iter().cloned())
                 .collect();
             std::thread::spawn(move || {
                 let mut stderr = Vec::new();
-                let code = subcommand::run_script_subcommand(&args, &mut stderr);
+                let code = subcommand::run_script_subcommand(
+                    &args,
+                    &mut std::io::BufReader::new(stdin),
+                    &mut StdoutLines(&events),
+                    &mut stderr,
+                );
                 for line in String::from_utf8_lossy(&stderr).lines() {
                     let _ = events.blocking_send(StepEvent::Stderr(line.to_string()));
                 }
                 let _ = events.blocking_send(StepEvent::Exit(code));
             });
-            Ok((receiver, 0))
+            Ok((receiver, pid))
+        }
+
+        fn write_line(&self, pid: u32, line: &str) -> Result<(), String> {
+            writeln!(self.inputs.lock().unwrap()[pid as usize], "{line}")
+                .map_err(|error| error.to_string())
         }
 
         fn stop(&self, _pid: u32) {}
 
         fn stop_started(&self) {
             self.stopped.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Sends each line written to it as one a script Step wrote to its stdout, one write a line.
+    struct StdoutLines<'a>(&'a Sender<StepEvent>);
+
+    impl Write for StdoutLines<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let text = String::from_utf8_lossy(bytes);
+            for line in text.lines().filter(|line| !line.is_empty()) {
+                let _ = self.0.blocking_send(StepEvent::Stdout(line.to_string()));
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 
@@ -634,6 +729,184 @@ mod tests {
                 .map(|segment| (segment.start_ms, segment.end_ms, segment.text.as_str()))
                 .collect::<Vec<_>>(),
             [(0, 2_000, "你好，世界")]
+        );
+    }
+
+    /// Runs the Macro `source` registers as `edit` on the Current Resource of `current`, from `dir`.
+    async fn run_edits(
+        dir: &TempDir,
+        current: &CurrentProject,
+        source: &str,
+    ) -> Result<(), Failure> {
+        let script = dir.path().join("edit.rb");
+        std::fs::write(&script, source).unwrap();
+        let lock = ModeLock::default();
+        let run = lock.begin(InProcessSteps::default()).await;
+        let mode = MacroMode {
+            tsuzuri: Path::new("tsuzuri"),
+            script: &script,
+            id: "edit",
+            checked_segments: vec![],
+            work: &dir.path().join("work"),
+        };
+        crate::steps::run_mode(
+            &mode,
+            &run,
+            current,
+            Phases::start("macro", Phase::Preparation),
+        )
+        .await
+    }
+
+    fn texts_in(dir: &TempDir) -> Vec<String> {
+        cues_of(&dir.path().join("ep01.srt"))
+            .into_iter()
+            .map(|(.., text)| text)
+            .collect()
+    }
+
+    // @behavior SR-053
+    #[tokio::test]
+    async fn keeps_the_edits_before_a_macro_fails() {
+        let (dir, current, _script) = macro_fixture("sr-macro-fails");
+
+        let result = run_edits(
+            &dir,
+            &current,
+            "Tsuzuri.macro(:edit) { |c| c.edit { |s| s.segments.take(1) }; raise 'boom' }",
+        )
+        .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "boom".to_string(),
+        };
+        assert_eq!(
+            (result, texts_in(&dir)),
+            (Err(raised.into()), vec!["你好".to_string()])
+        );
+    }
+
+    // @behavior SR-054
+    #[tokio::test]
+    async fn undoes_the_edits_of_a_macro_one_at_a_time() {
+        let (dir, current, _script) = macro_fixture("sr-macro-undo");
+        run_edits(
+            &dir,
+            &current,
+            "Tsuzuri.macro(:edit) { |c| c.edit { |s| s.segments.take(1) }; c.edit { |s| [] } }",
+        )
+        .await
+        .unwrap();
+
+        let mut steps = vec![texts_in(&dir).len()];
+        for _ in 0..2 {
+            current.undo().unwrap();
+            steps.push(texts_in(&dir).len());
+        }
+
+        assert_eq!(steps, [0, 1, 2]);
+    }
+
+    /// An edit that ends its first Segment before it starts, which is refused.
+    const REFUSED_EDIT: &str = "c.edit { |s| [s.segments[0].with(start_ms: 500, end_ms: 100)] }";
+
+    // @behavior SR-055
+    #[tokio::test]
+    async fn lets_a_script_go_on_from_an_edit_that_was_refused() {
+        let (dir, current, _script) = macro_fixture("sr-macro-rescue");
+        let source = format!(
+            "Tsuzuri.macro(:edit) {{ |c|
+               begin
+                 {REFUSED_EDIT}
+               rescue Tsuzuri::Error => error
+                 c.edit {{ |s| [s.segments[0].with(texts: {{ s.primary => error.message }})] }}
+               end
+             }}"
+        );
+
+        run_edits(&dir, &current, &source).await.unwrap();
+
+        assert_eq!(texts_in(&dir), ["invalid-times (number: 1)"]);
+    }
+
+    // @behavior SR-056
+    #[tokio::test]
+    async fn fails_a_macro_as_the_edit_it_did_not_rescue() {
+        let (dir, current, _script) = macro_fixture("sr-macro-refused");
+
+        let result = run_edits(
+            &dir,
+            &current,
+            &format!("Tsuzuri.macro(:edit) {{ |c| {REFUSED_EDIT} }}"),
+        )
+        .await;
+
+        assert_eq!(
+            result,
+            Err(ScriptFailure::InvalidTimes { number: 1 }.into())
+        );
+    }
+
+    #[test]
+    fn writes_the_reason_of_a_refusal_as_its_code_and_data() {
+        assert_eq!(
+            [
+                refusal_reason(&Failure::NoResource),
+                refusal_reason(&Failure::LlamaRequest {
+                    detail: "no answer".to_string()
+                }),
+                refusal_reason(&ScriptFailure::UnorderedTimes { number: 2 }.into()),
+            ],
+            [
+                "no-resource",
+                "llama-request (detail: no answer)",
+                "unordered-times (number: 2)"
+            ]
+        );
+    }
+
+    // @behavior SR-057
+    #[tokio::test]
+    async fn keeps_the_edits_before_a_macro_is_cancelled() {
+        let (dir, current, script) = macro_fixture("sr-macro-cancel");
+        std::fs::write(
+            &script,
+            "Tsuzuri.macro(:edit) { |c| c.edit { |s| s.segments.take(1) }; 30_000_000.times {} }",
+        )
+        .unwrap();
+        let lock = ModeLock::default();
+        let run = lock.begin(InProcessSteps::default()).await;
+        let mode = MacroMode {
+            tsuzuri: Path::new("tsuzuri"),
+            script: &script,
+            id: "edit",
+            checked_segments: vec![],
+            work: &dir.path().join("work"),
+        };
+        let cancel_once_written = async {
+            while texts_in(&dir).len() > 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            lock.cancel();
+        };
+
+        let (result, ()) = tokio::join!(
+            crate::steps::run_mode(
+                &mode,
+                &run,
+                &current,
+                Phases::start("macro", Phase::Preparation),
+            ),
+            cancel_once_written
+        );
+
+        assert_eq!(
+            (
+                result,
+                texts_in(&dir),
+                run.ports().stopped.load(Ordering::SeqCst)
+            ),
+            (Err(Failure::ModeCancelled), vec!["你好".to_string()], 1)
         );
     }
 

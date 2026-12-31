@@ -1,5 +1,5 @@
 # The script API a Script runs against. Keyword arguments and defaults live here, so the Rust side
-# only reads what these methods record and the JSON they write.
+# only reads the JSON these methods write.
 module Tsuzuri
   class Error < StandardError; end
 
@@ -15,13 +15,14 @@ module Tsuzuri
     end
   end
 
-  # What a Macro's block calls; each edit returns new Segments for Rust to check and write.
+  # What a Macro's block calls. The block runs in a Fiber, and each call leaves it with a request
+  # for Tsuzuri to carry out, going on with the Snapshot as it is then.
   class Context
     attr_reader :snapshot
 
     def initialize(snapshot)
       @snapshot = snapshot
-      @edits = []
+      @fiber = Fiber.current
     end
 
     def edit
@@ -31,12 +32,22 @@ module Tsuzuri
         raise Error, "edit must return an Array of Tsuzuri::Segment or nil"
       end
 
-      @edits << segments
-      @snapshot = @snapshot.with(segments: segments, checked: [])
+      __ask({ kind: "edit", segments: segments.map(&:to_h) })
+      @snapshot
     end
 
-    def __edits
-      @edits
+    # Whether `error` is the refusal Tsuzuri last answered.
+    def __refusal?(error)
+      error.equal?(@refusal)
+    end
+
+    # Leaves the Macro until Tsuzuri has carried out `request`, raising why when it refuses. From a
+    # Fiber the Script made, leaving would only go back to the Script.
+    def __ask(request)
+      raise Error, "call context from the Macro's own block, not from a Fiber" unless Fiber.current == @fiber
+
+      @snapshot, reason = Fiber.yield(Tsuzuri.__json(request))
+      raise @refusal = Error.new(reason) if reason
     end
   end
 
@@ -70,10 +81,27 @@ module Tsuzuri
       text
     end
 
-    def __macro_edits_json(id, snapshot)
-      context = Context.new(snapshot)
-      __block(id, "macro").call(context)
-      __json(context.__edits.map { |segments| segments.map(&:to_h) })
+    # Runs the Macro until it asks for something, answering the request, or nil once it has ended.
+    def __start_macro(id, snapshot)
+      block = __block(id, "macro")
+      @macro = Fiber.new do
+        context = Context.new(snapshot)
+        begin
+          block.call(context)
+          nil
+        rescue Error => error
+          raise error unless context.__refusal?(error)
+
+          __json({ kind: "end-refused" })
+        end
+      end
+      @macro.resume
+    end
+
+    # Goes on with the Macro as `__start_macro` does, handing the call it left the Snapshot as it is
+    # now and why Tsuzuri refused, or nil when it did not.
+    def __resume_macro(snapshot, reason)
+      @macro.resume(snapshot, reason)
     end
 
     def __block(id, kind)

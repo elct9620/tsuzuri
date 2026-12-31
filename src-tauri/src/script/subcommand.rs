@@ -1,20 +1,26 @@
 //! The script Step: the app's own executable started as a child process, so a user's Script
 //! runs, and fails or hangs, apart from the window, and is ended by stopping the process.
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::Path;
 
-use serde::Deserialize;
-
+use super::exchange::{read_json, write_json, MacroExchange, MacroRequest, REQUEST_LINE};
 use super::interpreter::ScriptInterpreter;
 use super::registry::ScriptFailure;
-use super::snapshot::{ExportInput, Snapshot};
+use super::snapshot::ExportInput;
 
 /// The first argument that starts the script Step instead of the app.
 pub const SCRIPT_ARGUMENT: &str = "script";
 
-/// Runs the script Step when `args` (the program first) ask for it, answering its exit code.
-pub fn run_script_subcommand(args: &[String], stderr: &mut impl Write) -> Option<i32> {
+/// Runs the script Step when `args` (the program first) ask for it, answering its exit code. A
+/// Macro tells the app on `stdout` when it asks for something, and reads on `stdin` when the app
+/// has answered.
+pub fn run_script_subcommand(
+    args: &[String],
+    stdin: &mut impl BufRead,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Option<i32> {
     if args.get(1).map(String::as_str) != Some(SCRIPT_ARGUMENT) {
         return None;
     }
@@ -23,15 +29,15 @@ pub fn run_script_subcommand(args: &[String], stderr: &mut impl Write) -> Option
         [mode, script, id, input, output] if mode == "format" => {
             write_formatted_text(script, id, input, output)
         }
-        [mode, script, id, input, output] if mode == "macro" => {
-            write_macro_edits(script, id, input, output)
+        [mode, script, id, directory] if mode == "macro" => {
+            run_macro_in(directory, script, id, stdin, stdout)
         }
         _ => {
             let _ = writeln!(
                 stderr,
                 "usage: {SCRIPT_ARGUMENT} scan <script.rb> <registrations.json>\n       \
                  {SCRIPT_ARGUMENT} format <script.rb> <id> <input.json> <text>\n       \
-                 {SCRIPT_ARGUMENT} macro <script.rb> <id> <snapshot.json> <edits.json>"
+                 {SCRIPT_ARGUMENT} macro <script.rb> <id> <directory>"
             );
             return Some(1);
         }
@@ -54,35 +60,49 @@ fn write_registrations(script: &str, output: &str) -> Result<(), String> {
     let registrations = load_interpreter(script)?
         .registrations()
         .map_err(failure_message)?;
-    write_json(output, &registrations)
+    write_json(Path::new(output), &registrations).map_err(|error| error.to_string())
 }
 
 fn write_formatted_text(script: &str, id: &str, input: &str, output: &str) -> Result<(), String> {
     let interpreter = load_interpreter(script)?;
-    let input: ExportInput = read_json(input)?;
+    let input: ExportInput = read_json(Path::new(input)).map_err(|error| error.to_string())?;
     let text = interpreter
         .format_text(id, &input.snapshot, &input.options)
         .map_err(failure_message)?;
     std::fs::write(output, text).map_err(|error| error.to_string())
 }
 
-fn write_macro_edits(script: &str, id: &str, input: &str, output: &str) -> Result<(), String> {
+/// Runs the Macro `id` through the files in `directory`, stopping at each thing it asks for until
+/// the app has answered.
+fn run_macro_in(
+    directory: &str,
+    script: &str,
+    id: &str,
+    stdin: &mut impl BufRead,
+    stdout: &mut impl Write,
+) -> Result<(), String> {
     let interpreter = load_interpreter(script)?;
-    let snapshot: Snapshot = read_json(input)?;
-    let edits = interpreter
-        .record_macro_edits(id, &snapshot)
+    let exchange = MacroExchange::new(Path::new(directory));
+    let io_message = |error: std::io::Error| error.to_string();
+    let snapshot = exchange.snapshot().map_err(io_message)?;
+    let mut request = interpreter
+        .start_macro(id, &snapshot)
         .map_err(failure_message)?;
-    write_json(output, &edits)
-}
-
-fn read_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {
-    let bytes = std::fs::read(Path::new(path)).map_err(|error| error.to_string())?;
-    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
-}
-
-fn write_json(path: &str, value: &impl serde::Serialize) -> Result<(), String> {
-    let json = serde_json::to_vec(value).map_err(|error| error.to_string())?;
-    std::fs::write(path, json).map_err(|error| error.to_string())
+    while let Some(asked_request) = request {
+        exchange.write_request(&asked_request).map_err(io_message)?;
+        writeln!(stdout, "{REQUEST_LINE}")
+            .and_then(|()| stdout.flush())
+            .map_err(io_message)?;
+        if asked_request == MacroRequest::EndRefused {
+            break;
+        }
+        if stdin.read_line(&mut String::new()).map_err(io_message)? == 0 {
+            return Err("Tsuzuri ended before it answered the Macro".to_string());
+        }
+        let answer = exchange.answer().map_err(io_message)?;
+        request = interpreter.resume_macro(&answer).map_err(failure_message)?;
+    }
+    Ok(())
 }
 
 /// The message the app reads from the script Step's error output; a Script only raises here, as
@@ -112,6 +132,18 @@ mod tests {
         dir.path().join(name).to_string_lossy().into_owned()
     }
 
+    /// The exit code and the error output of the script Step started with `rest`.
+    fn run(rest: &[&str]) -> (Option<i32>, String) {
+        let mut stderr = Vec::new();
+        let code = run_script_subcommand(
+            &args(rest),
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut stderr,
+        );
+        (code, String::from_utf8(stderr).unwrap())
+    }
+
     // @behavior SR-015
     #[test]
     fn writes_what_a_script_registers_as_a_child_of_the_app() {
@@ -120,9 +152,9 @@ mod tests {
         let output = path(&dir, "registrations.json");
         std::fs::write(&script, "Tsuzuri.macro(:a) {}").unwrap();
 
-        let code = run_script_subcommand(&args(&["scan", &script, &output]), &mut Vec::new());
+        let (code, _) = run(&["scan", &script, &output]);
 
-        let registrations: Vec<Registration> = read_json(&output).unwrap();
+        let registrations: Vec<Registration> = read_json(Path::new(&output)).unwrap();
         assert_eq!(
             (code, registrations),
             (
@@ -141,15 +173,9 @@ mod tests {
         let dir = TempDir::new("script-scan-failure");
         let script = path(&dir, "broken.rb");
         std::fs::write(&script, "raise 'boom'").unwrap();
-        let mut stderr = Vec::new();
-
-        let code = run_script_subcommand(
-            &args(&["scan", &script, &path(&dir, "registrations.json")]),
-            &mut stderr,
-        );
 
         assert_eq!(
-            (code, String::from_utf8(stderr).unwrap()),
+            run(&["scan", &script, &path(&dir, "registrations.json")]),
             (Some(1), "boom\n".to_string())
         );
     }
@@ -172,10 +198,7 @@ mod tests {
         )
         .unwrap();
 
-        let code = run_script_subcommand(
-            &args(&["format", &script, "count", &input, &output]),
-            &mut Vec::new(),
-        );
+        let (code, _) = run(&["format", &script, "count", &input, &output]);
 
         assert_eq!(
             (code, std::fs::read_to_string(&output).unwrap()),
@@ -185,15 +208,74 @@ mod tests {
 
     #[test]
     fn leaves_the_app_to_start_without_the_script_argument() {
-        let args = vec!["tsuzuri".to_string()];
-        assert_eq!(run_script_subcommand(&args, &mut Vec::new()), None);
+        let code = run_script_subcommand(
+            &["tsuzuri".to_string()],
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut std::io::sink(),
+        );
+        assert_eq!(code, None);
     }
 
     #[test]
     fn refuses_a_script_call_missing_its_arguments() {
+        assert_eq!(run(&["scan"]).0, Some(1));
+    }
+
+    const GREETING: &str = r#"{"primary": "zh-TW", "languages": ["zh-TW"], "checked_segments": [],
+        "segments": [{"start_ms": 0, "end_ms": 1000, "speaker": null, "texts": {"zh-TW": "你好"}}]}"#;
+
+    /// The exit code, output and error output of a Macro whose one edit leaves `GREETING` as it is,
+    /// given `stdin`, with the directory it ran in.
+    fn run_macro_answered_by(name: &str, stdin: &str) -> (Option<i32>, String, String, TempDir) {
+        let dir = TempDir::new(name);
+        let script = path(&dir, "macro.rb");
+        std::fs::write(
+            &script,
+            "Tsuzuri.macro(:same) { |context| context.edit(&:segments) }",
+        )
+        .unwrap();
+        std::fs::write(path(&dir, "snapshot.json"), GREETING).unwrap();
+        std::fs::write(
+            path(&dir, "answer.json"),
+            format!(r#"{{"snapshot": {GREETING}, "refusal": null}}"#),
+        )
+        .unwrap();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = run_script_subcommand(
+            &args(&["macro", &script, "same", &path(&dir, "")]),
+            &mut stdin.as_bytes(),
+            &mut stdout,
+            &mut stderr,
+        );
+        (
+            code,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+            dir,
+        )
+    }
+
+    // @behavior SR-058
+    #[test]
+    fn asks_for_an_edit_without_writing_its_text_to_the_output() {
+        let (code, stdout, stderr, dir) = run_macro_answered_by("script-macro", "answer\n");
+
+        let request = std::fs::read_to_string(path(&dir, "request.json")).unwrap();
         assert_eq!(
-            run_script_subcommand(&args(&["scan"]), &mut Vec::new()),
-            Some(1)
+            (code, stdout.as_str(), stderr.as_str()),
+            (Some(0), "request\n", "")
+        );
+        assert!(request.contains("你好"), "{request}");
+    }
+
+    #[test]
+    fn ends_a_macro_the_app_no_longer_answers() {
+        let (code, _, stderr, _dir) = run_macro_answered_by("script-macro-unanswered", "");
+
+        assert_eq!(
+            (code, stderr.as_str()),
+            (Some(1), "Tsuzuri ended before it answered the Macro\n")
         );
     }
 }

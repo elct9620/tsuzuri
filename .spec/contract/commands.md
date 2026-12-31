@@ -104,7 +104,7 @@ pub async fn scan_scripts(app: AppHandle, processes: State<'_, Processes>, regis
 
 ## `run_macro`
 
-Run the Macro `id` of the Script file `script` as a Mode on the Current Resource, holding every subtitle of it and handing the Script its Snapshot with the Checked Segments at `checked_segments`, then write each edit it returns in turn as one step of the Undo History. It emits `pipeline-progress` as the script Phase starts. A Script that fails, or an edit breaking the rules of a Segment Change, fails as `script`.
+Run the Macro `id` of the Script file `script` as a Mode on the Current Resource, holding every subtitle of it and handing the Script its Snapshot with the Checked Segments at `checked_segments`. Each edit is written as the Script calls it, as one step of the Undo History, and the Script goes on with the Snapshot of what was written; what was written stays when the Macro then fails or is cancelled. It emits `pipeline-progress` as the script Phase starts and `project-changed` after each edit. A Script that fails, or an edit breaking the rules of a Segment Change that the Script does not rescue, fails as `script`.
 
 ```rust
 pub async fn run_macro(app: AppHandle, current: State<'_, CurrentProject>, mode_lock: State<'_, ModeLock>, processes: State<'_, Processes>, script: String, id: String, checked_segments: Vec<usize>) -> Result<(), Failure> {}

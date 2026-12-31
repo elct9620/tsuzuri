@@ -621,3 +621,31 @@ What a Macro asks for is up to its Script, so its Phases cannot be laid out ahea
 | Given | a Macro running on the Current Resource |
 | When | a translate progress event of 63% with 132 done of 210 arrives |
 | Then | the editor lists preparing the Components as done and running the Script as the one running, and shows the Phase, its percentage and 132 / 210 |
+
+## `SR-069` Joining a cut sentence before the example Macro translates
+
+A piece of a sentence is often translated wrong on its own. The cut may be within a word, so no punctuation is added where the pieces meet.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/translate_sentences.rb`, the Segments `我們用 machine`, `learning 做這件` and `事。`, then `你好`, and the second one checked |
+| When | its Macro runs |
+| Then | the subtitle holds `我們用 machine learning 做這件事。` then `你好`, and its `en` translation one cue for each |
+
+## `SR-070` Ending a sentence at a silence or another Speaker with the example Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | `內容A` of `Speaker 1`, `內容B` of `Speaker 1` a second later, then `內容C` of `Speaker 2` with no silence between, none with punctuation |
+| When | the example Macro translating sentences runs |
+| Then | the subtitle still holds the three Segments |
+
+## `SR-071` Ending a long sentence without punctuation with the example Macro
+
+A transcription may write no punctuation at all, and a sentence must not grow into a paragraph for it.
+
+| Step | Statement |
+| --- | --- |
+| Given | ten Segments running on without punctuation, 90 characters in all |
+| When | the example Macro translating sentences runs |
+| Then | the subtitle holds two Segments, of 54 and 36 characters |

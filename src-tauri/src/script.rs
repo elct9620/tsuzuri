@@ -1004,14 +1004,20 @@ mod tests {
 
     impl TranslatingMacro {
         fn new(name: &str, replies: Replies) -> TranslatingMacro {
-            let dir = directory_of(
-                name,
-                &[
-                    ("ep01.srt", TWO_CUES),
-                    ("ep01.ja.srt", TWO_CUES_IN_JAPANESE),
-                    ("ep02.srt", TWO_CUES),
-                ],
-            );
+            let subtitles = [
+                ("ep01.srt", TWO_CUES),
+                ("ep01.ja.srt", TWO_CUES_IN_JAPANESE),
+                ("ep02.srt", TWO_CUES),
+            ];
+            TranslatingMacro::with_subtitles(name, &subtitles, replies)
+        }
+
+        fn with_subtitles(
+            name: &str,
+            subtitles: &[(&str, &str)],
+            replies: Replies,
+        ) -> TranslatingMacro {
+            let dir = directory_of(name, subtitles);
             let llama = FakeLlama::serve(replies);
             TranslatingMacro {
                 current: project_in(&dir),
@@ -1022,7 +1028,7 @@ mod tests {
             }
         }
 
-        /// What runs `body`, taking `c`, as a Macro, beside `meanwhile`.
+        /// Runs `body`, taking `c`, as a Macro, beside `meanwhile`.
         async fn run_beside(
             &self,
             body: &str,
@@ -1030,6 +1036,16 @@ mod tests {
         ) -> Result<(), Failure> {
             let script = self.dir.path().join("translate.rb");
             std::fs::write(&script, format!("Tsuzuri.macro(:edit) {{ |c| {body} }}")).unwrap();
+            self.run_script_beside(&script, "edit", meanwhile).await
+        }
+
+        /// Runs the Macro `id` of `script` with the second Segment checked, beside `meanwhile`.
+        async fn run_script_beside(
+            &self,
+            script: &Path,
+            id: &str,
+            meanwhile: impl std::future::Future<Output = ()>,
+        ) -> Result<(), Failure> {
             let mut choices = Choices::default();
             choices.choose(LLAMA, self.dir.file("llama-server"));
             let mut model_settings = ModelSettings::default();
@@ -1052,8 +1068,8 @@ mod tests {
             };
             let mode = MacroMode {
                 tsuzuri: Path::new("tsuzuri"),
-                script: &script,
-                id: "edit",
+                script,
+                id,
                 checked_segments: vec![1],
                 work: &self.dir.path().join("work"),
                 translation: &tools,
@@ -1371,6 +1387,75 @@ mod tests {
         .await
         .unwrap();
         cues_of(&dir.path().join("ep01.srt"))
+    }
+
+    /// The original and the English texts the example Macro translating sentences leaves of `srt`,
+    /// run with the second Segment checked.
+    async fn sentences_translated(name: &str, srt: &str) -> [Vec<String>; 2] {
+        let replies = Replies {
+            translation: Box::new(|(_, lines)| {
+                translations(
+                    lines
+                        .into_iter()
+                        .map(|(index, _)| (index, format!("Line {index}")))
+                        .collect(),
+                )
+            }),
+            ..Replies::default()
+        };
+        let fixture = TranslatingMacro::with_subtitles(name, &[("ep01.srt", srt)], replies);
+        fixture
+            .run_script_beside(
+                &example("translate_sentences.rb"),
+                "translate_sentences",
+                async {},
+            )
+            .await
+            .unwrap();
+        [fixture.texts("ep01.srt"), fixture.texts("ep01.en.srt")]
+    }
+
+    // @behavior SR-069
+    #[tokio::test]
+    async fn joins_a_cut_sentence_before_the_example_macro_translates() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\n我們用 machine\n\n2\n00:00:01,000 --> 00:00:02,000\nlearning 做這件\n\n3\n00:00:02,000 --> 00:00:03,000\n事。\n\n4\n00:00:03,000 --> 00:00:04,000\n你好\n";
+
+        assert_eq!(
+            sentences_translated("sr-example-sentence", srt).await,
+            [
+                ["我們用 machine learning 做這件事。", "你好"],
+                ["Line 0", "Line 1"],
+            ]
+        );
+    }
+
+    // @behavior SR-070
+    #[tokio::test]
+    async fn ends_a_sentence_at_a_silence_or_another_speaker_with_the_example_macro() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容B\n\n3\n00:00:03,000 --> 00:00:04,000\nSpeaker 2: 內容C\n";
+
+        let [originals, _] = sentences_translated("sr-example-sentence-pause", srt).await;
+
+        assert_eq!(originals, ["內容A", "內容B", "內容C"]);
+    }
+
+    // @behavior SR-071
+    #[tokio::test]
+    async fn ends_a_long_sentence_without_punctuation_with_the_example_macro() {
+        let srt: String = (0..10)
+            .map(|index| {
+                format!(
+                    "{}\n00:00:{index:02},000 --> 00:00:{:02},000\n一二三四五六七八九\n\n",
+                    index + 1,
+                    index + 1
+                )
+            })
+            .collect();
+
+        let [originals, _] = sentences_translated("sr-example-sentence-long", &srt).await;
+
+        let lengths: Vec<usize> = originals.iter().map(|text| text.chars().count()).collect();
+        assert_eq!(lengths, [54, 36]);
     }
 
     // @behavior SR-049

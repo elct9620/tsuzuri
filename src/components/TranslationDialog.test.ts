@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assemble } from "#/assembly.ts";
 import { editingPort } from "#/ipc/editing.ts";
 import { ProjectFeed, type ProjectView } from "#/ipc/project.ts";
+import type { TranslationCapabilities } from "#/ipc/translation.ts";
 import { EditingSession } from "#/editor/index.ts";
 import { projectOf, resourceOf } from "#/testing/project.ts";
 import {
@@ -20,6 +21,7 @@ import { TaskRun } from "#/state/task-run.svelte.ts";
 import TaskProgress from "#/components/TaskProgress.svelte";
 import { progressSteps } from "#/testing/task-progress.ts";
 import {
+  LANGUAGE_MODEL_CAPABILITIES,
   chooseLanguage,
   languageSelect,
   optionCheckbox,
@@ -42,6 +44,7 @@ describe("TranslationDialog", () => {
   let translation: () => Promise<unknown>;
   let project: ProjectView | null;
   let isCleanupSaved: boolean;
+  let capabilities: TranslationCapabilities;
 
   const openButton = () =>
     screen.getByRole<HTMLButtonElement>("button", { name: "翻譯" });
@@ -78,6 +81,7 @@ describe("TranslationDialog", () => {
     project = null;
     translateArgs = undefined;
     isCleanupSaved = true;
+    capabilities = LANGUAGE_MODEL_CAPABILITIES;
     translation = async () => ({
       phases: [
         { phase: "prepare", seconds: 0.01 },
@@ -92,6 +96,7 @@ describe("TranslationDialog", () => {
       if (command === "scan_scripts") return [];
       if (command === "translation_settings")
         return { is_simplified_cleaned: isCleanupSaved };
+      if (command === "translation_capabilities") return capabilities;
       if (command === "translate") {
         translateArgs = args;
         return translation();
@@ -230,6 +235,35 @@ describe("TranslationDialog", () => {
     });
   });
 
+  // @behavior TL-123
+  it("turns off what the Model cannot do and says why", async () => {
+    await hold(projectOf());
+    await openDialog();
+    optionCheckbox(/自我檢查/)!.click();
+    optionCheckbox(/滾動摘要/)!.click();
+    screen.getByRole<HTMLDialogElement>("dialog", { hidden: true }).close();
+    capabilities = {
+      has_glossary: true,
+      has_rolling_summary: false,
+      has_self_review: false,
+    };
+
+    await openDialog();
+    const boxes = [/自我檢查/, /滾動摘要/].map((name) => optionCheckbox(name)!);
+    const states = boxes.map((box) => [box.disabled, box.checked]);
+    const reasons = screen.getAllByText("目前的模型只會翻譯，沒有這個功能");
+    await startFromDialog();
+
+    expect(states).toEqual([
+      [true, false],
+      [true, false],
+    ]);
+    expect(reasons).toHaveLength(2);
+    expect(translateArgs).toMatchObject({
+      options: { has_self_review: false, summary_word_limit: null },
+    });
+  });
+
   // @behavior TL-102
   it("offers no Speaker Labels and translates without them", async () => {
     await hold(projectOf());
@@ -357,6 +391,8 @@ describe("TranslationDialog, translating chosen Segments again", () => {
       (command, args) => {
         if (command === "current_project") return project;
         if (command === "scan_scripts") return [];
+        if (command === "translation_capabilities")
+          return LANGUAGE_MODEL_CAPABILITIES;
         if (command === "retranslate") {
           retranslateArgs = args;
           return new Promise(() => {});

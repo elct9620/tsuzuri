@@ -23,7 +23,7 @@ struct PresetFamily {
     files: &'static [(&'static str, &'static str, u64)],
 }
 
-const FAMILIES: [PresetFamily; 6] = [
+const FAMILIES: [PresetFamily; 8] = [
     PresetFamily {
         slot: ModelSlot::Transcription,
         name: "Breeze-ASR-25",
@@ -73,6 +73,20 @@ const FAMILIES: [PresetFamily; 6] = [
             ),
             ("Q8_0", "Qwen3-4B-Instruct-2507-Q8_0.gguf", 4_280_405_600),
         ],
+    },
+    PresetFamily {
+        slot: ModelSlot::Translation,
+        name: "PLaMo 3 Translate 2B",
+        repo: "pfnet/plamo-3-translate-2b-GGUF",
+        commit: "784723518cc5a92bdca184a79b4b9934c9543b2d",
+        files: &[("Q4_K_M", "plamo-3-translate-2b-Q4_K_M.gguf", 1_807_203_040)],
+    },
+    PresetFamily {
+        slot: ModelSlot::Translation,
+        name: "PLaMo 3 Translate 0.8B",
+        repo: "pfnet/plamo-3-translate-0.8b-GGUF",
+        commit: "437115d67f543bcf630eac1cdc0735f8cdee4b2e",
+        files: &[("Q4_K_M", "plamo-3-translate-0.8b-Q4_K_M.gguf", 573_126_848)],
     },
     PresetFamily {
         slot: ModelSlot::Diarization,

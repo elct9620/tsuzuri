@@ -3,11 +3,14 @@
 
   import { open } from "#/ipc/dialog.ts";
   import {
+    acceptModelLicense,
     cancelModelDownload,
     downloadModel,
     modelSettings,
+    pendingModelLicense,
     presetModels,
     type DownloadProgress,
+    type ModelLicense,
     type ModelSlot,
     type ModelSource,
     type PresetModel,
@@ -20,6 +23,7 @@
     type HubFile,
   } from "#/ui/models.ts";
   import { attempt } from "#/state/notification.svelte.ts";
+  import ModelLicenseDialog from "#/components/settings/ModelLicenseDialog.svelte";
   import SettingName from "#/components/settings/SettingName.svelte";
 
   interface Props {
@@ -83,6 +87,11 @@
   /** How far the download has come, in percent, or unknown. */
   let downloadPercent = $state<number | null>(null);
   let downloadLabel = $state("");
+  /** The licence being asked about, with what to do with the answer; none while none is. */
+  let licensePrompt = $state<{
+    license: ModelLicense;
+    answer: (isAccepted: boolean) => void;
+  } | null>(null);
 
   onMount(async () => {
     await attempt(t("settings.unreadable"), async () => {
@@ -138,18 +147,35 @@
       await cancelModelDownload(pendingDownload.repo, pendingDownload.file);
   }
 
-  /** Downloads `target` at `revision`, the main branch when none, and chooses it once it is there. */
+  /** Asks the user to accept `license` in its dialog, remembering it when they do. */
+  async function askToAccept(license: ModelLicense): Promise<boolean> {
+    const isAccepted = await new Promise<boolean>((answer) => {
+      licensePrompt = { license, answer };
+    });
+    licensePrompt = null;
+    if (isAccepted) await acceptModelLicense(license.id);
+    return isAccepted;
+  }
+
+  /**
+   * Downloads `target` at `revision`, the main branch when none, and chooses it once it is there;
+   * a Model under a licence to accept is downloaded only once the user has.
+   */
   async function download(
     target: HubFile,
     revision: string | null,
   ): Promise<void> {
-    pendingDownload = target;
-    downloadPercent = null;
-    downloadLabel = "";
-    const isDownloaded = await attempt(t("models.notDownloaded"), async () => {
+    let isChosen = false;
+    await attempt(t("models.notDownloaded"), async () => {
+      const license = await pendingModelLicense(target.repo);
+      if (license !== null && !(await askToAccept(license))) return;
+      pendingDownload = target;
+      downloadPercent = null;
+      downloadLabel = "";
       onchoose(await downloadModel(target.repo, target.file, revision));
+      isChosen = true;
     });
-    if (!isDownloaded) menuChoice = modelChoice;
+    if (!isChosen) menuChoice = modelChoice;
     pendingDownload = null;
   }
 </script>
@@ -215,5 +241,11 @@
         onclick={cancelDownload}>{t("models.cancelDownload")}</button
       >
     </div>
+  {/if}
+  {#if licensePrompt !== null}
+    <ModelLicenseDialog
+      license={licensePrompt.license}
+      onanswer={licensePrompt.answer}
+    />
   {/if}
 </li>

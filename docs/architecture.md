@@ -139,9 +139,9 @@ Svelte 元件 ─▶ ipc/<情境>.ts ─▶ bindings.ts ─▶ <情境>/commands
 | `project.ts` | `project/commands.rs` | 專案、版本、詞彙表 |
 | `editing.ts` | `project/commands.rs` | 編輯、搜尋、取代、清理、段落改動、復原 |
 | `transcription.ts` | `transcription/commands.rs` | `transcribe` |
-| `translation.ts` | `translation/commands.rs` | `translate`、`retranslate`、翻譯設定 |
+| `translation.ts` | `translation/commands.rs` | `translate`、`retranslate`、模型的能力、翻譯設定 |
 | `diarization.ts` | `diarization/commands.rs` | `diarize` |
-| `toolchain.ts` | `toolchain/commands.rs` | 元件、模型設定與下載 |
+| `toolchain.ts` | `toolchain/commands.rs` | 元件、模型設定、條款與下載 |
 | `waveform.ts` | `waveform/commands.rs` | `extract_waveform` |
 | `logs.ts` | `logs/commands.rs` | log 目錄、除錯紀錄 |
 | `about.ts` | `about/commands.rs` | App Build、釋出與贊助頁面 |
@@ -212,7 +212,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 |---|---|
 | 專案的用例直接呼叫 `project/files.rs` | 目錄是唯一的儲存 |
 | 尋找元件直接呼叫 `toolchain/detection.rs` | 偵測就是執行元件；測試用 shell 腳本 |
-| 翻譯用例直接使用 `llama.rs` 的 `TranslationModel` 與 `ServerProcess` | 只有一個實作 |
+| 翻譯用例直接使用 `llama.rs` 的客戶端與 `ServerProcess` | 只有一個實作 |
 | 轉錄與辨識自管暫存工作目錄 | 只放中間檔，不屬於專案 |
 | `project/glossary.rs` 同時是規則與 csv 讀寫 | 詞彙表的格式就是它的規則 |
 | `progress.rs` 與 `Progress` 放在同一檔的 `AppHandle` 實作 | 只發兩個事件，放一起最清楚 |
@@ -284,6 +284,11 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `project/` | `recent` | 應用、轉接 | 最近的專案與設定檔 |
 | `project/` | `requested_srt` | 介面 | 系統要開的 SRT |
 | — | `translation` | 應用 | 翻譯用例 |
+| `translation/` | `method` | 應用 | 翻譯方式的選擇 |
+| `translation/` | `language_model` | 應用 | 語言模型的翻譯流程 |
+| `translation/` | `dedicated` | 應用 | 專用模型的 trait 與流程 |
+| `translation/` | `plamo` | 轉接 | PLaMo 的請求與能力 |
+| `translation/` | `gguf` | 轉接 | GGUF metadata |
 | `translation/` | `batching` | 領域 | 分批 |
 | `translation/` | `speaker_labels` | 領域 | 說話者標籤 |
 | `translation/` | `prompt` | 領域 | 請求與回答格式 |
@@ -306,6 +311,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `toolchain/` | `detection` | 轉接 | 偵測已安裝的元件 |
 | `toolchain/` | `hub` | 轉接 | Hugging Face 快取與下載 |
 | `toolchain/` | `presets` | 應用 | 預設模型清單與比對 |
+| `toolchain/` | `model_licenses` | 應用 | 下載前要同意的條款 |
 | `toolchain/` | `settings` | 轉接 | 元件設定檔 |
 | — | `progress` | 應用 | 回報進度的 Port |
 | — | `script` | 應用 | 掃描、巨集與匯出格式的用例 |

@@ -10,15 +10,26 @@ import {
   type ProjectView,
 } from "#/ipc/project.ts";
 import {
+  translationCapabilities,
   translationSettings,
+  type TranslationCapabilities,
   type TranslationOptions,
 } from "#/ipc/translation.ts";
+
+/** What a language model can do, which every option is offered for. */
+const LANGUAGE_MODEL_CAPABILITIES: TranslationCapabilities = {
+  has_glossary: true,
+  has_rolling_summary: true,
+  has_self_review: true,
+};
 
 export class TranslationChoices {
   /** The code of the Language to translate into. */
   language = $state<Language>("en");
   /** Whether the Language is kept to the translation shown, as when only some Segments are translated. */
   isLanguageFixed = $state(false);
+  /** What the Model it will run with can do; an option beyond it stays off, whatever was chosen. */
+  capabilities = $state<TranslationCapabilities>(LANGUAGE_MODEL_CAPABILITIES);
   hasSelfReview = $state(false);
   hasSummary = $state(false);
   /** The Rolling Summary's word limit, none while its field is empty. */
@@ -36,6 +47,7 @@ export class TranslationChoices {
     this.isLanguageFixed = fixedLanguage !== null;
     if (this.isLanguageFixed) this.hasSummary = false;
     void this.#checkCleanupAsSaved();
+    void this.#readCapabilities();
   }
 
   /** Whether the Current Resource of `project` is already translated into the Language chosen. */
@@ -50,11 +62,21 @@ export class TranslationChoices {
     return this.language === TRADITIONAL_CHINESE;
   }
 
+  /** Whether Self-Review is chosen and the Model can do it. */
+  get isSelfReviewOn(): boolean {
+    return this.hasSelfReview && this.capabilities.has_self_review;
+  }
+
+  /** Whether the Rolling Summary is chosen and the Model can keep one. */
+  get isSummaryOn(): boolean {
+    return this.hasSummary && this.capabilities.has_rolling_summary;
+  }
+
   /** The options to translate with. */
   get options(): TranslationOptions {
     return {
-      has_self_review: this.hasSelfReview,
-      summary_word_limit: this.hasSummary ? Number(this.summaryWords) : null,
+      has_self_review: this.isSelfReviewOn,
+      summary_word_limit: this.isSummaryOn ? Number(this.summaryWords) : null,
       is_simplified_cleaned: this.isCleanupOffered && this.isSimplifiedCleaned,
     };
   }
@@ -67,6 +89,15 @@ export class TranslationChoices {
       ).is_simplified_cleaned;
     } catch {
       // Kept as it was.
+    }
+  }
+
+  /** Every option is offered when it cannot be read; the translation then tells what is wrong. */
+  async #readCapabilities(): Promise<void> {
+    try {
+      this.capabilities = await translationCapabilities();
+    } catch {
+      this.capabilities = LANGUAGE_MODEL_CAPABILITIES;
     }
   }
 }

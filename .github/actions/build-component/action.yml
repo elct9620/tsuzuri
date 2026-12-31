@@ -57,7 +57,8 @@ runs:
         VARIANT: ${{ inputs.variant }}
 
     # ffmpeg's configure needs a POSIX environment on Windows, and UCRT64 also provides
-    # OpenBLAS and the Vulkan SDK, so every Windows build runs there.
+    # OpenBLAS, the Vulkan SDK and the Python llama.cpp builds Shaderc with, so every Windows
+    # build runs there.
     - name: Install Windows build dependencies
       if: inputs.platform == 'windows' && steps.cache.outputs.cache-hit != 'true'
       uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
@@ -67,7 +68,7 @@ runs:
         install: make diffutils curl
         pacboy: >-
           toolchain:p cmake:p ninja:p pkgconf:p jq:p nasm:p
-          openblas:p vulkan-devel:p shaderc:p spirv-headers:p
+          openblas:p vulkan-devel:p shaderc:p spirv-headers:p python:p
     - name: Build on Windows
       if: inputs.platform == 'windows' && steps.cache.outputs.cache-hit != 'true'
       shell: msys2 {0}

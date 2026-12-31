@@ -46,6 +46,25 @@ export function presetModels(slot: ModelSlot): Promise<PresetModel[]> {
   return commands.presetModels(slot);
 }
 
+export type ModelLicense = bindings.ModelLicense;
+
+/** The licence to accept before a Model of `repo` is downloaded, or none. */
+export function pendingModelLicense(
+  repo: string,
+): Promise<ModelLicense | null> {
+  return commands.pendingModelLicense(repo);
+}
+
+/** Remembers that the user accepted the licence `id`. */
+export async function acceptModelLicense(id: string): Promise<void> {
+  await commands.acceptModelLicense(id);
+}
+
+/** Opens the page where commercial use under the licence `id` is registered in the system's browser. */
+export async function openLicenseRegistration(id: string): Promise<void> {
+  await commands.openLicenseRegistration(id);
+}
+
 export type DownloadProgress = bindings.DownloadProgress;
 
 /** Downloads `file` of `repo` into the Hugging Face Cache, at the main branch when no `revision` is given. */

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 
 use super::llama::READY_TIMEOUT;
+use super::method::{TranslationCapabilities, TranslationMethod};
 use super::{
     ResidentLlama, TranslateMode, Translation, TranslationOptions, TranslationPlan,
     TranslationScope, TranslationSettings, TranslationTools,
@@ -101,6 +102,21 @@ pub fn translation_settings(app: AppHandle) -> Result<TranslationSettings, Failu
     )?)?)
 }
 
+/// What the Model the Project translates with can do, the Project Model when there is one.
+#[tauri::command]
+#[specta::specta]
+pub fn translation_capabilities(
+    app: AppHandle,
+    current: State<'_, CurrentProject>,
+) -> Result<TranslationCapabilities, Failure> {
+    let project_model = current
+        .view()
+        .and_then(|view| view.options().models.translation.clone());
+    let model_settings =
+        settings::load_settings(&app)?.with_project_model(ModelSlot::Translation, project_model);
+    Ok(TranslationMethod::from_model_settings(&model_settings).capabilities())
+}
+
 /// Saves the settings, stopping the Resident llama-server when it is turned off and starting it when turned on.
 #[tauri::command]
 #[specta::specta]
@@ -132,7 +148,8 @@ pub fn start_resident_llama(app: &AppHandle) {
                 toolchain::find_ready_executables(settings::resolver(&app)?, [toolchain::LLAMA])
                     .await?;
             let model_settings = settings::load_settings(&app)?;
-            let model = model_settings.ready_path(ModelSlot::Translation)?;
+            let model_path = model_settings.ready_path(ModelSlot::Translation)?;
+            let model = TranslationMethod::from_model_file(&model_path).served_model(model_path);
             let processes = app.state::<Processes>().inner().clone();
             app.state::<ResidentLlama>()
                 .start(

@@ -4,6 +4,7 @@ use crate::test_support::mode_app;
 
 use tauri::Manager;
 
+use super::language_model::translate_segments;
 use super::*;
 use crate::model_source::ModelSource;
 use crate::processes::{AppPorts, Processes};
@@ -18,24 +19,37 @@ use fake_llama::{
     Replies,
 };
 
-/// Detects, then translates, as a job does once llama-server is ready.
+/// Translates as a job does once llama-server is ready.
 async fn detect_and_translate(llama: &FakeLlama, job: &TranslationJob<'_>) -> Vec<Segment> {
+    translate_and_collect(llama, job).await.0
+}
+
+/// Translates as a job does once llama-server is ready, answering the Segments and the Phases
+/// gone through.
+pub async fn translate_and_collect(
+    llama: &FakeLlama,
+    job: &TranslationJob<'_>,
+) -> (Vec<Segment>, Vec<Phase>) {
     let app = mode_app();
-    translate_once_ready(
+    let mut phases = Phases::start("translate", Phase::Loading);
+    let segments = translate_once_ready(
         app.handle(),
         llama.base_url(),
         Duration::from_secs(5),
         || false,
         job,
-        &mut Phases::start("translate", Phase::Loading),
+        &mut phases,
         |_, _| {},
     )
     .await
-    .unwrap()
+    .unwrap();
+    let phases = phases.finish().iter().map(|timing| timing.phase).collect();
+    (segments, phases)
 }
 
 fn job(segments: &[Segment]) -> TranslationJob<'_> {
     TranslationJob {
+        method: &TranslationMethod::LanguageModel,
         segments,
         languages: japanese_pair(),
         settings: TranslationSettings::default(),

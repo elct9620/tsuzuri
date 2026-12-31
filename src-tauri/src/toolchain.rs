@@ -11,6 +11,7 @@ use crate::model_source::{parse_saved_source, ModelSource};
 pub mod commands;
 pub mod detection;
 pub mod hub;
+pub mod model_licenses;
 pub mod presets;
 pub mod settings;
 

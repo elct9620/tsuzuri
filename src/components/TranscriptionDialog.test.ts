@@ -20,6 +20,7 @@ import { TaskRun } from "#/state/task-run.svelte.ts";
 import TaskProgress from "#/components/TaskProgress.svelte";
 import { progressSteps } from "#/testing/task-progress.ts";
 import {
+  LANGUAGE_MODEL_CAPABILITIES,
   optionCheckbox,
   setSummaryWords,
 } from "#/testing/translation-options.ts";
@@ -103,6 +104,8 @@ describe("TranscriptionDialog", () => {
       commandsSent.push(command);
       if (command === "current_project") return project;
       if (command === "scan_scripts") return [];
+      if (command === "translation_capabilities")
+        return LANGUAGE_MODEL_CAPABILITIES;
       if (command === "diarize")
         return { audio_seconds: 60, diarize_seconds: 4, phases: [] };
       if (command === "model_settings")
@@ -517,6 +520,8 @@ describe("TranscriptionDialog, transcribing again from the editor", () => {
         commandsSent.push(command);
         if (command === "current_project") return project;
         if (command === "scan_scripts") return [];
+        if (command === "translation_capabilities")
+          return LANGUAGE_MODEL_CAPABILITIES;
         if (command === "model_settings")
           return { transcription: { path: "/models/breeze.bin" } };
         if (command === "transcribe") {

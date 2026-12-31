@@ -112,6 +112,7 @@ const en = {
     selfReview: "Self-review",
     rollingSummary: "Rolling summary",
     words: "words",
+    notSupported: "Not available: the current model only translates",
     glossary: "Glossary",
     glossaryNone: "No glossary",
     glossaryLoaded_one: "{{file}} ({{count}} term)",
@@ -543,6 +544,23 @@ const en = {
     repository: "Hugging Face",
     cancelDownload: "Cancel",
     notDownloaded: "The model was not downloaded",
+  },
+  modelLicense: {
+    intro:
+      "This model comes under a licence of its own and downloads once you accept it. The same licence is asked about only once.",
+    registration: {
+      "plamo-community-2026-11-17":
+        "Personal and academic use need no registration. Use at work, for profit or inside a company is commercial: register with Preferred Networks first, and neither you nor an affiliate may have made more than 1 billion yen in the last fiscal year.",
+    },
+    openRegistration: "Open the registration form",
+    registrationNotOpened: "Registration form not opened",
+    points: {
+      "plamo-community-2026-11-17":
+        "You must be 18 or of legal age where you live, or have the consent of your legal guardian.\nTranslations may be published without a notice, but a book, a paper or a similar long publication must say PLaMo translated it.\nA model trained on the translations comes under the same licence.\nThe model and its translations come without any warranty.",
+    },
+    fullText:
+      "These are only the main points; the full text below is what binds.",
+    accept: "Accept and download",
   },
   repository: {
     title: "Download from Hugging Face: {{slot}}",

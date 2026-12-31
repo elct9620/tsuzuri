@@ -114,7 +114,7 @@ build() {
   # Staged first, so a failed build leaves the previous vendor/<name>/<variant> usable.
   rm -rf "$staged" && mkdir -p "$staged/bin"
   "compile_$name" "$src" "$variant" "$staged/bin"
-  "collect_licenses_$name" "$src" "$staged/licenses"
+  "collect_licenses_$name" "$src" "$staged/licenses" "$variant"
   echo "$version" > "$staged/VERSION"
   mkdir -p "$VENDOR/$name"
   rm -rf "${VENDOR:?}/$target" && mv "$staged" "$VENDOR/$target"
@@ -167,11 +167,16 @@ compile_llama() {
     -DLLAMA_BUILD_NUMBER="${version#b}" -DLLAMA_BUILD_COMMIT="$version"
 }
 
-# llama-server compiles in nlohmann/json and cpp-httplib besides llama.cpp itself.
+# llama-server compiles in these besides llama.cpp itself; the Vulkan backend adds Shaderc, with
+# the glslang and SPIRV-Tools it builds on, to compile its shaders as it runs.
 collect_licenses_llama() {
   keep_license "$1" LICENSE "$2" llama.cpp
   keep_license "$1" licenses/LICENSE-jsonhpp "$2" nlohmann-json
   keep_license "$1" vendor/cpp-httplib/LICENSE "$2" cpp-httplib
+  keep_license "$1" vendor/wuffs/LICENSE "$2" wuffs
+  keep_license "$1" vendor/hash/xxhash/LICENSE "$2" xxHash
+  keep_license "$1" vendor/hash/rotate-bits/LICENSE.md "$2" rotate-bits
+  if [[ "$3" == vulkan ]]; then keep_license "$1" licenses/LICENSE-shaderc "$2" shaderc; fi
 }
 
 collect_licenses_ffmpeg() {

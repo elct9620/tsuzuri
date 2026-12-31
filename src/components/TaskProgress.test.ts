@@ -113,6 +113,20 @@ describe("TaskProgress", () => {
     ).not.toBeNull();
   });
 
+  // @behavior TL-124
+  it("leaves out the search for Split Sentences once a translation passed it over", async () => {
+    await begin("translation");
+
+    await report({ phase: "load", percent: null });
+    const stepsWhileLoading = progressSteps();
+    await report({ phase: "translate", percent: 0 });
+
+    expect([stepsWhileLoading, progressSteps()]).toEqual([
+      ["✓準備元件", "◌載入模型", "○找出被切開的句子", "○翻譯"],
+      ["✓準備元件", "✓載入模型", "◌翻譯"],
+    ]);
+  });
+
   // @behavior SR-068
   it("keeps the Script running while its Macro translates", async () => {
     await begin("script");

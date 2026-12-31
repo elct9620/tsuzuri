@@ -7,6 +7,8 @@ export type TranslationOptions = bindings.TranslationOptions;
 /** Rust sends every field; only a saved file read back may leave one out. */
 export type TranslationSettings = Required<bindings.TranslationSettings>;
 
+export type TranslationCapabilities = bindings.TranslationCapabilities;
+
 export type Translation = bindings.Translation;
 
 /** Translates the Current Resource from the Primary Language; the translations land in the Project, not in the answer. */
@@ -34,6 +36,11 @@ export function translateSegments(
   return indexes === null
     ? translate(target, options)
     : retranslate(indexes, options);
+}
+
+/** What the Model the Project translates with can do besides translating. */
+export function translationCapabilities(): Promise<TranslationCapabilities> {
+  return commands.translationCapabilities();
 }
 
 export function translationSettings(): Promise<TranslationSettings> {

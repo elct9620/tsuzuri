@@ -15,7 +15,21 @@
     script: ["prepare", "script"],
   };
 
+  /** The Phases only some Models go through, left out once a run has gone past one. */
+  const OPTIONAL_PHASES: Phase[] = ["detect"];
+
   const run = taskRun();
+
+  /** The Phases `task` goes through, without one this run passed over. */
+  function phasesOf(task: TaskKind): Phase[] {
+    const phases = PHASES_BY_TASK[task];
+    return phases.filter(
+      (phase, index) =>
+        !OPTIONAL_PHASES.includes(phase) ||
+        run.enteredPhases.includes(phase) ||
+        offsetFromRunning(phases, index) >= 0,
+    );
+  }
 
   /** The step `phase` runs in: its own, or the Script's when only what a Macro asks for enters it. */
   function stepOf(phases: Phase[], phase: Phase): Phase {
@@ -37,7 +51,7 @@
 
 <div class="contents">
   {#if run.task !== null}
-    {@const phases = PHASES_BY_TASK[run.task]}
+    {@const phases = phasesOf(run.task)}
     <div class="dropdown dropdown-end">
       <div tabindex="0" role="button" class="btn btn-sm">
         <span class="loading loading-spinner loading-xs"></span>

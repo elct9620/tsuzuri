@@ -28,7 +28,7 @@ scripts/vendor.sh whisper cpu   # 單一元件、單一變體
 | 編譯環境 | 需要 |
 |---|---|
 | 全部 | cmake、make、jq |
-| Linux 的 OpenBLAS、Vulkan 版 | pkg-config、libopenblas-dev、libvulkan-dev、glslc、spirv-headers |
+| Linux 的 OpenBLAS、Vulkan 版 | pkg-config、libopenblas-dev、libvulkan-dev、glslc、spirv-headers、python3 |
 | Windows | 在 MSYS2 UCRT64 裡編譯 |
 
 App 依序使用：指定的執行檔、偵測到的已安裝版本（Homebrew、Nix、`PATH`）、內建版本。開發時的建置不內建元件。`scripts/vendor.sh` 依 [`components.json`](components.json) 釘住的原始程式碼編譯到 `vendor/<元件>/<變體>/`，debug build 會優先使用；沒有指定變體時用該平台列出的第一個。

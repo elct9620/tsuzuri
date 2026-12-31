@@ -28,7 +28,7 @@ scripts/vendor.sh whisper cpu   # one Component, one Variant
 | Building on | Needs |
 |---|---|
 | Every platform | cmake, make and jq |
-| Linux, OpenBLAS and Vulkan builds | pkg-config, libopenblas-dev, libvulkan-dev, glslc and spirv-headers |
+| Linux, OpenBLAS and Vulkan builds | pkg-config, libopenblas-dev, libvulkan-dev, glslc, spirv-headers and python3 |
 | Windows | MSYS2 UCRT64 |
 
 Tsuzuri uses the executable chosen in the app, else one it finds installed (Homebrew, Nix, `PATH`), else the bundled one. Development builds bundle nothing. `scripts/vendor.sh` builds from the source [`components.json`](components.json) pins into `vendor/<component>/<variant>/`, which debug builds look in first. It takes the first Variant listed for the platform unless one is named.

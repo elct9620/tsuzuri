@@ -21,6 +21,9 @@ pub struct Replies {
     pub has_unload_failure: bool,
     /// Answers the n-th translation request, counting from 0.
     pub translation: Reply<(usize, Lines)>,
+    /// Answers the n-th request for a single line, as a translation-dedicated Model is asked,
+    /// counting from 0.
+    pub line: Reply<(usize, String)>,
     /// Answers each window looked at for Split Sentences.
     pub split_sentences: Reply<Lines>,
     /// Answers the n-th Rolling Summary request, counting from 0.
@@ -37,6 +40,7 @@ impl Default for Replies {
             has_load_failure: false,
             has_unload_failure: false,
             translation: Box::new(|(_, lines)| translations(echo_lines(lines))),
+            line: Box::new(|(_, text)| completion(&format!("EN:{text}"))),
             split_sentences: Box::new(|_| completion(&json!({"clusters": []}).to_string())),
             summary: Box::new(numbered_summary),
             review: Box::new(|(_, items)| passing_review(items)),
@@ -49,6 +53,7 @@ pub struct FakeLlama {
     server: FakeHttp,
     pub log: Arc<Mutex<Vec<String>>>,
     pub requests: Arc<Mutex<Vec<serde_json::Value>>>,
+    pub line_requests: Arc<Mutex<Vec<serde_json::Value>>>,
     pub windows: Arc<Mutex<Vec<Lines>>>,
     pub summary_requests: Arc<Mutex<Vec<serde_json::Value>>>,
     pub review_requests: Arc<Mutex<Vec<serde_json::Value>>>,
@@ -58,12 +63,14 @@ impl FakeLlama {
     pub fn serve(replies: Replies) -> FakeLlama {
         let log = Arc::new(Mutex::new(Vec::new()));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let line_requests = Arc::new(Mutex::new(Vec::new()));
         let windows = Arc::new(Mutex::new(Vec::new()));
         let summary_requests = Arc::new(Mutex::new(Vec::new()));
         let review_requests = Arc::new(Mutex::new(Vec::new()));
-        let (log_sink, request_sink, window_sink, summary_sink, review_sink) = (
+        let (log_sink, request_sink, line_sink, window_sink, summary_sink, review_sink) = (
             Arc::clone(&log),
             Arc::clone(&requests),
+            Arc::clone(&line_requests),
             Arc::clone(&windows),
             Arc::clone(&summary_requests),
             Arc::clone(&review_requests),
@@ -134,7 +141,13 @@ impl FakeLlama {
                     sink.push(body);
                     (replies.review)((sink.len() - 1, items))
                 }
-                _ => {
+                None => {
+                    let text = body["messages"][0]["content"].as_str().unwrap().to_string();
+                    let mut sink = line_sink.lock().unwrap();
+                    sink.push(body);
+                    (replies.line)((sink.len() - 1, text))
+                }
+                Some(_) => {
                     let lines = batch_lines(&body);
                     request_sink.lock().unwrap().push(body);
                     let request_index = translation_requests.fetch_add(1, Ordering::SeqCst);
@@ -146,6 +159,7 @@ impl FakeLlama {
             server,
             log,
             requests,
+            line_requests,
             windows,
             summary_requests,
             review_requests,
@@ -184,6 +198,16 @@ impl FakeLlama {
     ) -> FakeLlama {
         FakeLlama::serve(Replies {
             translation: Box::new(move |(request_index, lines)| answer(request_index, lines)),
+            ..Replies::default()
+        })
+    }
+
+    /// Answers the n-th request for a single line, counting from 0, with what `answer` gives back.
+    pub fn with_line_answers(
+        answer: impl Fn(usize, String) -> String + Send + Sync + 'static,
+    ) -> FakeLlama {
+        FakeLlama::serve(Replies {
+            line: Box::new(move |(request_index, text)| completion(&answer(request_index, text))),
             ..Replies::default()
         })
     }
@@ -288,6 +312,11 @@ pub fn translations(lines: Lines) -> Response {
 
 /// A chat completion whose message is `content`.
 pub fn completion(content: &str) -> Response {
+    completion_ended_by("stop", content)
+}
+
+/// A chat completion whose message is `content`, ended for `reason`.
+pub fn completion_ended_by(reason: &str, content: &str) -> Response {
     Response {
         headers: Vec::new(),
         status: 200,
@@ -299,7 +328,7 @@ pub fn completion(content: &str) -> Response {
             "choices": [{
                 "index": 0,
                 "message": {"role": "assistant", "content": content},
-                "finish_reason": "stop",
+                "finish_reason": reason,
             }],
         })
         .to_string()

@@ -130,8 +130,22 @@ Choose models in Settings; a preset below downloads the first time it is used.
 |---|---|---|
 | Transcription | whisper.cpp GGML (`.bin`) | [Breeze-ASR-25](https://huggingface.co/tsuzuri-app/Breeze-ASR-25-ggml) (Chinese), [Whisper large-v3-turbo and large-v3](https://huggingface.co/ggerganov/whisper.cpp) |
 | VAD, when turned on | whisper.cpp GGML (`.bin`) | [Silero v6.2.0](https://huggingface.co/ggml-org/whisper-vad) |
-| Translation | GGUF | [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) |
+| Translation | GGUF | [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF), [PLaMo 3 Translate 2B](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF) and [0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) |
 | Speaker diarization | GGUF | [Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) |
+
+PLaMo only translates, so Self-Review and the Rolling Summary are off with it. Its smaller files need less memory.
+
+### PLaMo license
+
+Built with PLaMo. The PLaMo models come under the [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en), which Tsuzuri shows and asks you to accept before the first download.
+
+| Use | What the license asks |
+|---|---|
+| Personal or academic | No registration |
+| At work, for profit or inside a company | [Register first](https://forms.gle/mTL8tBLrMYXKNZD56); revenue of 1 billion yen a year at most |
+| Publishing translations | No notice, except for a book, a paper or the like |
+
+The full text decides; the table is only a summary.
 
 ### Model sources
 
@@ -173,4 +187,4 @@ Tsuzuri is free and open source; sponsoring keeps its development going.
 
 ## License
 
-Tsuzuri is licensed under the [Apache License 2.0](LICENSE). The licenses of the engines and everything else it ships are in the license notice under Settings → About.
+Tsuzuri is licensed under the [Apache License 2.0](LICENSE). The licenses of the engines and everything else it ships are in the license notice under Settings → About. Models keep their own licenses; PLaMo's is under [PLaMo license](#plamo-license).

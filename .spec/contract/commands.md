@@ -30,6 +30,30 @@ The Preset Models of `slot`, each with its Model Slot, name, quantization, Model
 pub fn preset_models(slot: ModelSlot) -> Vec<PresetModel> {}
 ```
 
+## `pending_model_license`
+
+The licence the user has yet to accept on this computer before a Model of the Hugging Face Repository `repo` is downloaded - its id naming the revision, its name, the attribution it asks for and its text in English and Japanese - or none when its Models need none or it was accepted.
+
+```rust
+pub fn pending_model_license(app: AppHandle, repo: String) -> Result<Option<ModelLicense>, Failure> {}
+```
+
+## `accept_model_license`
+
+Remember that the user accepted the licence `id`, for every Model under it.
+
+```rust
+pub fn accept_model_license(app: AppHandle, id: String) -> Result<(), Failure> {}
+```
+
+## `open_license_registration`
+
+Open the page where commercial use under the licence `id` is registered in the system's browser. The page is kept with the licence on the Rust side, like the sponsorship page, so the webview cannot have any other address opened.
+
+```rust
+pub fn open_license_registration(id: String) -> Result<(), Failure> {}
+```
+
 ## `download_model`
 
 Download `file` of the Hugging Face Repository `repo` (`owner/name`) at `revision`, the main branch when none, into the Hugging Face Cache, emitting `model-download-progress` as it arrives, and answer it as a Model Source at the commit it was downloaded at. A file the cache already holds at a commit `revision` names is answered without a request. No Mode waits for it and it waits for none; the same file already downloading is refused as `model-downloading`, and one cancelled answers `model-download-cancelled`.

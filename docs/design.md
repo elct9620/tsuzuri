@@ -344,6 +344,7 @@ App 不在執行時下載元件。內建變體放在 `components/<元件>/<變�
 | Webview 打包套件 | 同 `about.toml` | 腳本檢查 |
 | OpenCC 字典 | Apache-2.0 | 收進授權頁 |
 | parakeet-rs 的程式碼 | MIT | 收進授權頁 |
+| 模型 | 各自的條款 | 不隨 App 附上，見 5.7 |
 
 `vendor.sh` 把每個變體帶著的授權檔放進 `licenses/`，`scripts/licenses.ts` 再把全部寫成授權頁，從設定的「關於」開啟（`docs/ui.md` 7.6）。ffmpeg 不開 GPL、nonfree，是獨立執行檔，原始程式碼附在每次釋出。
 
@@ -374,10 +375,11 @@ App 不在執行時下載元件。內建變體放在 `components/<元件>/<變�
 | 轉錄 | Whisper large-v3-turbo | `ggerganov/whisper.cpp` |
 | 轉錄 | Whisper large-v3 | 同上 |
 | 翻譯 | Qwen3-4B-Instruct-2507 | `unsloth/…-GGUF` |
+| 翻譯 | PLaMo 3 Translate 2B、0.8B | `pfnet/…-GGUF` |
 | VAD | Silero v6.2.0 | `ggml-org/whisper-vad` |
 | 說話者辨識 | Nemotron-3-Diarization | `nvidia/…` |
 
-已驗證的模型列成清單，使用者不必知道去哪裡找。Breeze 只適合中文，Whisper 支援多語言，翻譯的 0.8B 等級品質不足。各列附數種量化，commit 釘在 Rust，和元件的釘版一樣。
+已驗證的模型列成清單，使用者不必知道去哪裡找。Breeze 只適合中文，Whisper 支援多語言。翻譯預設是 Qwen，它聽得懂指令，選項都能用；PLaMo 只會翻譯（9.10），檔案較小，適合記憶體少的電腦。語言模型的 0.8B 等級品質不足，所以 0.8B 只提供 PLaMo。各列附數種量化，commit 釘在 Rust，和元件的釘版一樣。
 
 ### 5.3 下載與快取
 
@@ -422,6 +424,25 @@ App 不在執行時下載元件。內建變體放在 `components/<元件>/<變�
 | 檔案不在 | 依 5.5 處理 |
 
 專案語言不同，適合的轉錄與翻譯模型也不同，例如中文與日文。專案模型以同樣的來源記在專案設定，切換專案不必重選。VAD 與說話者辨識模型與語言無關，只在整體設定指定。
+
+### 5.7 模型的授權
+
+```
+  選 PLaMo ─▶ 這版條款同意過？ ─ 是 ─▶ 下載
+                    └ 否 ─▶ 顯示重點與全文 ─ 同意 ─▶ 記下 ─▶ 下載
+                                           └ 取消 ─▶ 維持原本的模型
+```
+
+| 規則 | 做法 |
+|---|---|
+| 哪些模型 | repo 名稱含 `plamo-3-translate` |
+| 條款全文 | 英文與日文，隨 App 附上 |
+| 標示 | Built with PLaMo，寫在 README 與對話方塊 |
+| 商業用途 | 對話方塊可開啟登記頁，網址跟條款放在一起 |
+| 問幾次 | 每版條款一次，記在這台電腦 |
+| 指定本機檔案 | 不問，不是由 Tsuzuri 下載 |
+
+PLaMo Community License 要求把條款交給拿到模型的人並讓他遵守。它給 App 使用者的簡化條件不適用於公開原始碼的產品，所以下載前先請使用者同意整份條款。條款要求衍生模型的名稱帶著 PLaMo，因此別人轉檔的 repo 也認得出來。全文隨 App 附上，不連網也能看，內容就是預設模型釘住的那一版；條款改版時換掉全文與代號，就會再問一次。
 
 ## 6 工作流程
 

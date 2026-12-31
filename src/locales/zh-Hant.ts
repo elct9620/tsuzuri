@@ -532,6 +532,21 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
     cancelDownload: "取消",
     notDownloaded: "模型沒有下載",
   },
+  modelLicense: {
+    intro: "這個模型有自己的授權條款，同意後才會下載。同一份條款只問一次。",
+    registration: {
+      "plamo-community-2026-11-17":
+        "個人或學術用途可以直接使用，不必登記。工作、營利或公司內部使用屬於商業用途：要先向 Preferred Networks 登記，而且你和關係企業最近一年的營收都不超過 10 億日圓。",
+    },
+    openRegistration: "開啟登記表單",
+    registrationNotOpened: "沒有開啟登記表單",
+    points: {
+      "plamo-community-2026-11-17":
+        "要年滿 18 歲或在居住地已成年，否則要有法定代理人同意。\n譯文可以公開，不必標示；整本書或整篇論文這類長篇，要註明用 PLaMo 翻譯。\n用譯文訓練的模型也受這份條款約束。\n模型與譯文不提供任何保證。",
+    },
+    fullText: "以上只是重點，以下面的全文為準。",
+    accept: "同意並下載",
+  },
   repository: {
     title: "從 Hugging Face 下載：{{slot}}",
     nameHint: "模型頁的名稱，例如 ggerganov/whisper.cpp",

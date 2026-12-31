@@ -6,6 +6,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
 
 use super::hub::{self, hub_client, hub_token, DownloadProgress, ModelDownloads, RepositoryFile};
+use super::model_licenses::{registration_page, AcceptedLicenses, ModelLicense};
 use super::presets::PresetModel;
 use super::settings::{self, load_settings};
 use super::{
@@ -14,6 +15,7 @@ use super::{
 use crate::failure::Failure;
 use crate::json_settings::settings_dir;
 use crate::model_source::ModelSource;
+use crate::system_opener::open_in_system;
 
 /// How much of a Model being downloaded has arrived.
 // @event model-download-progress
@@ -75,6 +77,34 @@ pub fn choose_model(
     settings.choose(slot, source);
     settings.save(&settings_dir(&app)?)?;
     Ok(settings.view())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn pending_model_license(
+    app: AppHandle,
+    repo: String,
+) -> Result<Option<ModelLicense>, Failure> {
+    Ok(AcceptedLicenses::load(&settings_dir(&app)?)?.pending_license(&repo))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn accept_model_license(app: AppHandle, id: String) -> Result<(), Failure> {
+    let dir = settings_dir(&app)?;
+    let mut licenses = AcceptedLicenses::load(&dir)?;
+    licenses.add(id);
+    Ok(licenses.save(&dir)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn open_license_registration(id: String) -> Result<(), Failure> {
+    let page = registration_page(&id).ok_or_else(|| Failure::Internal {
+        detail: format!("no licence goes by {id}"),
+    })?;
+    open_in_system(page)?;
+    Ok(())
 }
 
 #[tauri::command]

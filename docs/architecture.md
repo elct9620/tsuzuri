@@ -141,7 +141,7 @@ Svelte 元件 ─▶ ipc/<情境>.ts ─▶ bindings.ts ─▶ <情境>/commands
 | `transcription.ts` | `transcription/commands.rs` | `transcribe` |
 | `translation.ts` | `translation/commands.rs` | `translate`、`retranslate`、模型的能力、翻譯設定 |
 | `diarization.ts` | `diarization/commands.rs` | `diarize` |
-| `toolchain.ts` | `toolchain/commands.rs` | 元件、模型設定與下載 |
+| `toolchain.ts` | `toolchain/commands.rs` | 元件、模型設定、條款與下載 |
 | `waveform.ts` | `waveform/commands.rs` | `extract_waveform` |
 | `logs.ts` | `logs/commands.rs` | log 目錄、除錯紀錄 |
 | `about.ts` | `about/commands.rs` | App Build、釋出與贊助頁面 |
@@ -311,6 +311,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `toolchain/` | `detection` | 轉接 | 偵測已安裝的元件 |
 | `toolchain/` | `hub` | 轉接 | Hugging Face 快取與下載 |
 | `toolchain/` | `presets` | 應用 | 預設模型清單與比對 |
+| `toolchain/` | `model_licenses` | 應用 | 下載前要同意的條款 |
 | `toolchain/` | `settings` | 轉接 | 元件設定檔 |
 | — | `progress` | 應用 | 回報進度的 Port |
 | — | `script` | 應用 | 掃描、巨集與匯出格式的用例 |

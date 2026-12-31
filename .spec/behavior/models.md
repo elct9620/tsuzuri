@@ -461,3 +461,55 @@ A Model file is offered by the extensions its slot takes, so with no settings to
 | Given | an input method processing a key in the Repository name |
 | When | Enter is pressed to pick a candidate |
 | Then | no files are asked for and the input method keeps the key |
+
+## `MD-055` Asking to accept the licence of a PLaMo Model whoever converted it
+
+The licence binds whoever runs the Model, and has a Model made from PLaMo carry its name.
+
+| Step | Statement |
+| --- | --- |
+| Given | no licence accepted on this computer |
+| When | a Model is about to be downloaded |
+| Then | there is a licence to accept for each PLaMo Preset Model and for a Repository of someone else holding `plamo-3-translate` in its name, and none for Qwen3 |
+
+## `MD-056` Asking once for each revision of a licence
+
+| Step | Statement |
+| --- | --- |
+| Given | an earlier revision of the PLaMo licence accepted |
+| When | the present one is accepted for the 2B Model and Tsuzuri starts again |
+| Then | it was asked for despite the earlier one, and is not asked for again for the 0.8B Model |
+
+## `MD-057` Downloading a Model under a licence only once it is accepted
+
+| Step | Statement |
+| --- | --- |
+| Given | a Preset Model whose licence is still to be accepted |
+| When | it is picked in its slot's menu and the licence is accepted |
+| Then | the download starts only then, and the licence is remembered as accepted |
+
+## `MD-058` Downloading nothing when the licence is declined
+
+| Step | Statement |
+| --- | --- |
+| Given | a Preset Model whose licence is still to be accepted, with another Model chosen |
+| When | it is picked in its slot's menu and the dialog is cancelled |
+| Then | nothing is downloaded, the slot keeps its Model, and no failure is told |
+
+## `MD-059` Showing the whole licence beside its main points
+
+The text ships with Tsuzuri, so it is the revision the Preset Models are pinned at and needs no connection.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Preset Model whose licence is still to be accepted |
+| When | it is picked in its slot's menu |
+| Then | the dialog lists the main points in the interface's language, the attribution the licence asks for, and its whole text in English, or in Japanese when that is chosen |
+
+## `MD-060` Opening where commercial use is registered
+
+| Step | Statement |
+| --- | --- |
+| Given | the dialog of a licence that has commercial use registered |
+| When | opening the registration form is chosen |
+| Then | Rust is asked to open the registration page of that licence, and the dialog stays open with nothing accepted |

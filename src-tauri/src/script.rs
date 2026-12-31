@@ -802,6 +802,35 @@ mod tests {
         );
     }
 
+    // @behavior SR-045
+    #[tokio::test]
+    async fn starts_a_paragraph_after_a_silence_in_the_example_transcript() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:03,000 --> 00:00:04,000\nSpeaker 1: 內容B\n";
+
+        assert_eq!(
+            example_transcript("sr-example-transcript-pause", srt).await,
+            "[00:00:00] Speaker 1\n內容A\n\n內容B\n"
+        );
+    }
+
+    // @behavior SR-046
+    #[tokio::test]
+    async fn ends_a_long_paragraph_without_punctuation_in_the_example_transcript() {
+        let srt: String = (0..30)
+            .map(|at| {
+                format!(
+                    "{}\n00:00:{at:02},000 --> 00:00:{:02},000\nSpeaker 1: 這裡沒有標點符號的\n\n",
+                    at + 1,
+                    at + 1
+                )
+            })
+            .collect();
+
+        let text = example_transcript("sr-example-transcript-long", &srt).await;
+
+        assert_eq!(text.split("\n\n").count(), 2);
+    }
+
     // @behavior SR-032
     #[test]
     fn refuses_a_script_name_reaching_outside_the_folder() {

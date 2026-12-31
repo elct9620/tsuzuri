@@ -404,3 +404,21 @@ A transcript is read rather than played, so a run of one Speaker's Segments is o
 | Given | `examples/scripts/transcript.rb`, and Segments `內容A。`, `內容B` and `內容C` of `Speaker 1` then `內容D` of `Speaker 2` |
 | When | its Export Format writes them with Speakers |
 | Then | `Speaker 1` is written once above `內容A。內容B，內容C`, then `Speaker 2` above `內容D`, each beside the time its turn starts |
+
+## `SR-045` Starting a paragraph after a silence in the example transcript
+
+| Step | Statement |
+| --- | --- |
+| Given | two Segments of `Speaker 1` two seconds apart |
+| When | the example transcript writes them |
+| Then | each is a paragraph of its own under the one heading |
+
+## `SR-046` Ending a long paragraph that has no punctuation in the example transcript
+
+A paragraph past its length waits for a sentence end, which a transcription without punctuation never writes, so a second limit ends it anyway. Both limits follow the Language of the original, as English takes more characters than Chinese to say the same.
+
+| Step | Statement |
+| --- | --- |
+| Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
+| When | the example transcript writes them |
+| Then | they are two paragraphs |

@@ -3,8 +3,15 @@
 # Writes the subtitle as a transcript to read: consecutive Segments of one Speaker become one turn,
 # headed by the time it starts and who speaks. The subtitle itself stays as it is.
 
+# Change these to fit the recording.
 # Whether each turn is headed by the time it starts.
 SHOW_TIME = true
+# A silence this long starts a new paragraph within a turn.
+PARAGRAPH_PAUSE_MS = 2_000
+# How many characters a paragraph grows to, by the Language of the original: past the first number
+# it ends at a sentence end, past the second at any Segment, as some transcriptions write no
+# punctuation to end it at.
+PARAGRAPH_CHARS = { "zh-TW" => [150, 200], "ja" => [150, 200], "en" => [400, 600] }.freeze
 
 SENTENCE_ENDS = ["。", "！", "？", "…", ".", "!", "?"].freeze
 CLOSERS = ["」", "』", "）", "”", "\"", ")"].freeze
@@ -28,6 +35,26 @@ def join_texts(texts, language)
   end
 end
 
+def paragraphs_of(segments, primary)
+  sentence_limit, hard_limit = PARAGRAPH_CHARS[primary] || PARAGRAPH_CHARS["en"]
+  length = 0
+  paragraphs = [[]]
+  segments.each do |segment|
+    previous = paragraphs.last.last
+    if previous
+      is_after_pause = segment.start_ms - previous.end_ms >= PARAGRAPH_PAUSE_MS
+      is_sentence_over = length >= sentence_limit && sentence_end?(previous.texts[primary] || "")
+      if is_after_pause || is_sentence_over || length >= hard_limit
+        paragraphs << []
+        length = 0
+      end
+    end
+    paragraphs.last << segment
+    length += (segment.texts[primary] || "").size
+  end
+  paragraphs
+end
+
 # A text on one line, none for a Language the Segment has no text in.
 def line(text)
   text && text.split("\n").join(" ")
@@ -42,15 +69,19 @@ Tsuzuri.format :transcript, label: "Transcript (by speaker)", extension: "txt" d
   segments = snapshot.segments.reject { |segment| segment.texts.empty? }
   turns = segments.chunk_while { |a, b| a.speaker == b.speaker }
 
-  blocks = turns.map do |turn|
+  blocks = turns.flat_map do |turn|
     speaker = options[:speakers] ? turn.first.speaker : nil
     name = speaker && (options[:speaker_names][speaker] || speaker)
     heading = [SHOW_TIME ? "[#{clock(turn.first.start_ms)}]" : nil, name].compact.join(" ")
 
-    texts = snapshot.languages.filter_map do |language|
-      join_texts(turn.filter_map { |segment| line(segment.texts[language]) }, language)
+    texts = paragraphs_of(turn, snapshot.primary).map do |paragraph|
+      snapshot.languages.filter_map do |language|
+        lines = paragraph.filter_map { |segment| line(segment.texts[language]) }
+        join_texts(lines, language)
+      end.join("\n")
     end
-    [heading, *texts].reject(&:empty?).join("\n")
+    texts[0] = "#{heading}\n#{texts[0]}" unless heading.empty?
+    texts
   end
   blocks.join(options[:blank_lines] ? "\n\n" : "\n") + "\n"
 end

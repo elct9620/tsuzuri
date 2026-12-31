@@ -663,6 +663,19 @@ mod tests {
             .join(name)
     }
 
+    /// A copy of the example `name` with `JOIN_UNKNOWN` turned on, as a user would change it.
+    fn example_joining_unknown(name: &str) -> (TempDir, PathBuf) {
+        let source = std::fs::read_to_string(example(name)).unwrap();
+        let dir = TempDir::new(&format!("sr-example-joining-{name}"));
+        let script = dir.path().join(name);
+        std::fs::write(
+            &script,
+            source.replace("JOIN_UNKNOWN = false", "JOIN_UNKNOWN = true"),
+        )
+        .unwrap();
+        (dir, script)
+    }
+
     /// The Segments `subtitle` holds, by times, Speaker and text.
     fn cues_of(subtitle: &Path) -> Vec<(u64, u64, Option<String>, String)> {
         Transcript::from_srt(&std::fs::read_to_string(subtitle).unwrap())
@@ -746,6 +759,83 @@ mod tests {
         assert_eq!(cues_of(&dir.path().join("ep01.srt")).len(), 3);
     }
 
+    /// The cues `script`, the example Macro merging runs as a user keeps it, leaves of `srt`.
+    async fn cues_merged_by(
+        script: &Path,
+        name: &str,
+        srt: &str,
+    ) -> Vec<(u64, u64, Option<String>, String)> {
+        let dir = directory_of(name, &[("ep01.srt", srt)]);
+        let current = project_in(&dir);
+        let lock = ModeLock::default();
+        let run = lock.begin(InProcessSteps::default()).await;
+        let mode = MacroMode {
+            tsuzuri: Path::new("tsuzuri"),
+            script,
+            id: "merge_runs",
+            checked_segments: vec![],
+            work: &dir.path().join("work"),
+        };
+        crate::steps::run_mode(
+            &mode,
+            &run,
+            &current,
+            Phases::start("macro", Phase::Preparation),
+        )
+        .await
+        .unwrap();
+        cues_of(&dir.path().join("ep01.srt"))
+    }
+
+    // @behavior SR-049
+    #[tokio::test]
+    async fn ends_a_run_at_a_silence_with_the_example_macro() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A。\n\n2\n00:00:01,000 --> 00:00:02,000\nSpeaker 1: 內容B\n\n3\n00:00:04,000 --> 00:00:05,000\nSpeaker 1: 內容C\n";
+
+        let speaker = Some("Speaker 1".to_string());
+        assert_eq!(
+            cues_merged_by(&example("merge_runs.rb"), "sr-example-merge-pause", srt).await,
+            [
+                (0, 2_000, speaker.clone(), "內容A。內容B".to_string()),
+                (4_000, 5_000, speaker, "內容C".to_string()),
+            ]
+        );
+    }
+
+    // @behavior SR-050
+    #[tokio::test]
+    async fn ends_a_long_run_with_the_example_macro() {
+        let srt: String = (0..30)
+            .map(|at| {
+                format!(
+                    "{}\n00:00:{at:02},000 --> 00:00:{:02},000\nSpeaker 1: 這裡沒有標點符號的\n\n",
+                    at + 1,
+                    at + 1
+                )
+            })
+            .collect();
+
+        let cues = cues_merged_by(&example("merge_runs.rb"), "sr-example-merge-long", &srt).await;
+
+        assert_eq!(cues.len(), 2);
+    }
+
+    // @behavior SR-051
+    #[tokio::test]
+    async fn merges_a_segment_without_a_speaker_once_the_example_macro_is_changed_to() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:01,000 --> 00:00:02,000\n內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n\n4\n00:00:03,000 --> 00:00:04,000\n內容D\n";
+        let (_dir, script) = example_joining_unknown("merge_runs.rb");
+
+        let speaker = Some("Speaker 1".to_string());
+        assert_eq!(
+            cues_merged_by(&script, "sr-example-merge-join", srt).await,
+            [
+                (0, 3_000, speaker, "內容A，內容B，內容C".to_string()),
+                (3_000, 4_000, None, "內容D".to_string()),
+            ]
+        );
+    }
+
     // @behavior SR-040
     #[tokio::test]
     async fn numbers_each_speakers_segments_with_the_example_export_format() {
@@ -772,6 +862,90 @@ mod tests {
                 "#\tzh-TW\nSpeaker 1-001\t內容A\nSpeaker 2-001\t內容B\nSpeaker 1-002\t內容C\n"
                     .to_string()
             )
+        );
+    }
+
+    /// What the example transcript writes of the `zh-TW` subtitle `srt`.
+    async fn example_transcript(name: &str, srt: &str) -> String {
+        transcript_by(&example("transcript.rb"), name, srt).await
+    }
+
+    /// What the Export Format of `script`, the example transcript as a user keeps it, writes of `srt`.
+    async fn transcript_by(script: &Path, name: &str, srt: &str) -> String {
+        let dir = directory_of(name, &[("ep01.srt", srt)]);
+        let input = project_in(&dir).export_input(true, true).unwrap();
+        make_export_text(
+            &InProcessSteps::default(),
+            Path::new("tsuzuri"),
+            script,
+            "transcript",
+            &input,
+            &dir.path().join("work"),
+        )
+        .await
+        .unwrap()
+    }
+
+    // @behavior SR-044
+    #[tokio::test]
+    async fn writes_each_speakers_turn_with_the_example_transcript() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A。\n\n2\n00:00:01,000 --> 00:00:02,000\nSpeaker 1: 內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n\n4\n00:00:03,000 --> 00:00:04,000\nSpeaker 2: 內容D\n";
+
+        assert_eq!(
+            example_transcript("sr-example-transcript", srt).await,
+            "[00:00:00] Speaker 1\n內容A。內容B，內容C\n\n[00:00:03] Speaker 2\n內容D\n"
+        );
+    }
+
+    // @behavior SR-045
+    #[tokio::test]
+    async fn starts_a_paragraph_after_a_silence_in_the_example_transcript() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:03,000 --> 00:00:04,000\nSpeaker 1: 內容B\n";
+
+        assert_eq!(
+            example_transcript("sr-example-transcript-pause", srt).await,
+            "[00:00:00] Speaker 1\n內容A\n\n內容B\n"
+        );
+    }
+
+    // @behavior SR-046
+    #[tokio::test]
+    async fn ends_a_long_paragraph_without_punctuation_in_the_example_transcript() {
+        let srt: String = (0..30)
+            .map(|at| {
+                format!(
+                    "{}\n00:00:{at:02},000 --> 00:00:{:02},000\nSpeaker 1: 這裡沒有標點符號的\n\n",
+                    at + 1,
+                    at + 1
+                )
+            })
+            .collect();
+
+        let text = example_transcript("sr-example-transcript-long", &srt).await;
+
+        assert_eq!(text.split("\n\n").count(), 2);
+    }
+
+    // @behavior SR-047
+    #[tokio::test]
+    async fn leaves_a_segment_without_a_speaker_out_of_the_turn_around_it() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:01,000 --> 00:00:02,000\n內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n";
+
+        assert_eq!(
+            example_transcript("sr-example-transcript-unknown", srt).await,
+            "[00:00:00] Speaker 1\n內容A\n\n[00:00:01]\n內容B\n\n[00:00:02] Speaker 1\n內容C\n"
+        );
+    }
+
+    // @behavior SR-048
+    #[tokio::test]
+    async fn joins_a_segment_without_a_speaker_once_the_example_transcript_is_changed_to() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:01,000 --> 00:00:02,000\n內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n\n4\n00:00:03,000 --> 00:00:04,000\n內容D\n\n5\n00:00:04,000 --> 00:00:05,000\nSpeaker 2: 內容E\n";
+        let (_dir, script) = example_joining_unknown("transcript.rb");
+
+        assert_eq!(
+            transcript_by(&script, "sr-example-transcript-join", srt).await,
+            "[00:00:00] Speaker 1\n內容A，內容B，內容C\n\n[00:00:03]\n內容D\n\n[00:00:04] Speaker 2\n內容E\n"
         );
     }
 

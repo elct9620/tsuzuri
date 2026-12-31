@@ -395,3 +395,74 @@ A menu reads the Scripts again when told, so an announcement for an unchanged sc
 | When | the Scripts are scanned again, unchanged and then changed |
 | Then | only the second scan announces `scripts-changed` |
 
+## `SR-044` Writing each Speaker's turn with the example transcript
+
+A transcript is read rather than played, so a run of one Speaker's Segments is one turn. A text ending without punctuation gets a comma before the next, and one ending with it is joined as it is.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/transcript.rb`, and Segments `內容A。`, `內容B` and `內容C` of `Speaker 1` then `內容D` of `Speaker 2` |
+| When | its Export Format writes them with Speakers |
+| Then | `Speaker 1` is written once above `內容A。內容B，內容C`, then `Speaker 2` above `內容D`, each beside the time its turn starts |
+
+## `SR-045` Starting a paragraph after a silence in the example transcript
+
+| Step | Statement |
+| --- | --- |
+| Given | two Segments of `Speaker 1` two seconds apart |
+| When | the example transcript writes them |
+| Then | each is a paragraph of its own under the one heading |
+
+## `SR-046` Ending a long paragraph that has no punctuation in the example transcript
+
+A paragraph past its length waits for a sentence end, which a transcription without punctuation never writes, so a second limit ends it anyway. Both limits follow the Language of the original, as English takes more characters than Chinese to say the same.
+
+| Step | Statement |
+| --- | --- |
+| Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
+| When | the example transcript writes them |
+| Then | they are two paragraphs |
+
+## `SR-047` Leaving a Segment without a Speaker out of the turn around it
+
+Diarization leaves a Segment nobody is heard during without a Speaker, even one between two Segments of one Speaker. It may be someone else's short reply, and joined to the turn it would read as that Speaker's words, so it stands alone.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Segment without a Speaker between two of `Speaker 1` |
+| When | the example transcript writes them |
+| Then | it stands under its time alone, between two turns of `Speaker 1` |
+
+## `SR-048` Joining a Segment without a Speaker to the turn around it when the example is changed to
+
+| Step | Statement |
+| --- | --- |
+| Given | the example transcript with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another between `Speaker 1` and `Speaker 2` |
+| When | it writes them |
+| Then | the first is in `Speaker 1`'s turn, and the second stands under its time alone |
+
+## `SR-049` Ending a run at a silence with the example Macro
+
+The Segments a run becomes are proofread and played after it, so a run ends where the talk pauses rather than where the Speaker changes. Texts are joined as the example transcript joins them.
+
+| Step | Statement |
+| --- | --- |
+| Given | `內容A。` and `內容B` of `Speaker 1` one after the other, then `內容C` of `Speaker 1` two seconds later |
+| When | the example Macro merges them |
+| Then | the subtitle holds `內容A。內容B`, then `內容C`, each at its own times |
+
+## `SR-050` Ending a long run with the example Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
+| When | the example Macro merges them |
+| Then | the subtitle holds two Segments |
+
+## `SR-051` Merging a Segment without a Speaker when the example Macro is changed to
+
+| Step | Statement |
+| --- | --- |
+| Given | the example Macro with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another after them |
+| When | it merges them |
+| Then | the first is merged into `Speaker 1`'s Segment, and the last stays as it is |

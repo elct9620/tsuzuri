@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use super::{
     script_path, ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry, SCRIPTS_DIR,
@@ -12,6 +12,8 @@ use crate::project::CurrentProject;
 use crate::steps::commands::{begin_mode, work_directory};
 use crate::steps::{run_mode, Mode, ModeLock};
 use crate::system_opener::open_in_system;
+use crate::translation::commands::translation_tools;
+use crate::translation::ResidentLlama;
 
 /// What each of this machine's Scripts registers, loading again those changed since the last
 /// scan, or every one when `is_forced`.
@@ -52,6 +54,7 @@ pub async fn run_macro(
     let script = script_path(&scripts_dir(&app)?, &script)?;
     let tsuzuri = std::env::current_exe()?;
     let work = work_directory(&app, MacroMode::NAME)?;
+    let resident = app.state::<ResidentLlama>();
     let (run, phases) = begin_mode(&app, &mode_lock, &processes, MacroMode::NAME).await;
     let mode = MacroMode {
         tsuzuri: &tsuzuri,
@@ -59,6 +62,7 @@ pub async fn run_macro(
         id: &id,
         checked_segments,
         work: &work,
+        translation: &translation_tools(&app, &resident)?,
     };
     run_mode(&mode, &run, current.inner(), phases).await
 }

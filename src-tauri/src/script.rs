@@ -11,15 +11,19 @@ use tauri::{AppHandle, Runtime};
 use tauri_specta::Event;
 
 use crate::failure::Failure;
+use crate::language::Language;
 use crate::progress::{enter, Progress};
 use crate::project::{CurrentProject, MacroTarget, ResourceHold};
-use crate::steps::{run_step, Mode, ModeRun, Steps, WorkDir, SCRIPT_STEP};
+use crate::steps::{run_step, Mode, ModeRun, RunningStep, Steps, WorkDir, SCRIPT_STEP};
 use crate::timing::{Phase, Phases};
+use crate::translation::{TranslationOptions, TranslationPlan, TranslationScope, TranslationTools};
+use exchange::{MacroAnswer, MacroExchange, MacroRequest, ANSWER_LINE};
 use registry::{ApiVersion, Registration, ScriptFailure};
-use snapshot::{ExportInput, SnapshotSegment};
+use snapshot::{ExportInput, Snapshot};
 use subcommand::SCRIPT_ARGUMENT;
 
 pub mod commands;
+pub mod exchange;
 pub mod interpreter;
 pub mod registry;
 pub mod snapshot;
@@ -228,25 +232,66 @@ fn script_failure(failure: Failure) -> ScriptFailure {
     }
 }
 
-/// The arguments that start the script Step in `mode` on `script`.
-fn step_args(mode: &str, script: &Path, id: &str, input: &Path, output: &Path) -> Vec<String> {
+/// The arguments that start the script Step in `mode` on `script`, with the `files` it works through.
+fn step_args<const N: usize>(
+    mode: &str,
+    script: &Path,
+    id: &str,
+    files: [&Path; N],
+) -> Vec<String> {
     [SCRIPT_ARGUMENT, mode]
         .map(String::from)
         .into_iter()
         .chain(std::iter::once(script.to_string_lossy().into_owned()))
         .chain(std::iter::once(id.to_string()))
-        .chain([input, output].map(|arg| arg.to_string_lossy().into_owned()))
+        .chain(files.map(|file| file.to_string_lossy().into_owned()))
         .collect()
 }
 
-/// Runs the Macro `id` of `script` on the Current Resource, holding every subtitle of it, and
-/// writes each edit it returns in turn, each as one step of the Undo History.
+/// Runs the Macro `id` of `script` on the Current Resource, holding every subtitle of it. The
+/// Macro stops at each thing it asks for until it is carried out, so what it wrote before failing
+/// or being cancelled stays, each a step of the Undo History.
 pub struct MacroMode<'a> {
     pub tsuzuri: &'a Path,
     pub script: &'a Path,
     pub id: &'a str,
     pub checked_segments: Vec<usize>,
     pub work: &'a Path,
+    pub translation: &'a TranslationTools<'a>,
+}
+
+impl MacroMode<'_> {
+    /// Translates the Resource of `target` into `to`, or only its Segments at `segments` again,
+    /// under the hold the Macro already has, answering the Snapshot of what was written, with
+    /// those at `checked_segments` still checked, as a translation moves no Segment.
+    async fn translate<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &MacroTarget,
+        to: Language,
+        segments: Option<Vec<usize>>,
+        checked_segments: &[usize],
+    ) -> Result<Snapshot, Failure> {
+        let settings = self.translation.settings;
+        let plan = TranslationPlan {
+            target: to,
+            options: TranslationOptions::starting_with(&settings),
+            settings,
+            scope: segments.map_or(TranslationScope::Whole, TranslationScope::of_segments),
+        };
+        let source = project.macro_translation_source(target, to, plan.scope.indexes())?;
+        let result = self
+            .translation
+            .translate(run, project, source, &plan)
+            .await;
+        if let Err(failure) = result {
+            project.end_progress();
+            run.ports().announce_project();
+            return Err(failure);
+        }
+        project.macro_snapshot(target, checked_segments.to_vec())
+    }
 }
 
 impl Mode for MacroMode<'_> {
@@ -270,31 +315,95 @@ impl Mode for MacroMode<'_> {
     ) -> Result<(), Failure> {
         let ports = run.ports();
         run.keep(WorkDir::try_new(self.work)?);
-        let input = self.work.join("snapshot.json");
-        let output = self.work.join("edits.json");
-        std::fs::write(
-            &input,
-            serde_json::to_vec(&target.snapshot).map_err(internal_failure)?,
-        )?;
+        let exchange = MacroExchange::new(self.work);
+        exchange.write_snapshot(&target.snapshot)?;
         enter(ports, &mut phases, Phase::Script);
-        run_step(
-            ports,
-            SCRIPT_STEP,
-            self.tsuzuri,
-            &step_args("macro", self.script, self.id, &input, &output),
-            |_| {},
-            |_| {},
-        )
-        .await
-        .map_err(|failure| Failure::from(script_failure(failure)))?;
-        let edits: Vec<Vec<SnapshotSegment>> =
-            serde_json::from_slice(&std::fs::read(&output)?).map_err(internal_failure)?;
-        for segments in &edits {
-            project.write_macro_edit(&target, segments)?;
+        let args = step_args("macro", self.script, self.id, [self.work]);
+        let mut step = RunningStep::start(ports, SCRIPT_STEP, self.tsuzuri, &args)?;
+        let mut snapshot = target.snapshot.clone();
+        let mut last_refusal = None;
+        while step
+            .next_stdout_line(|_| {})
+            .await
+            .map_err(script_failure)?
+            .is_some()
+        {
+            let outcome = match exchange.request()? {
+                MacroRequest::Edit { segments } => project.write_macro_edit(&target, &segments),
+                MacroRequest::Translate { to, segments } => {
+                    let checked_segments = &snapshot.checked_segments;
+                    let result = self
+                        .translate(run, project, &target, to, segments, checked_segments)
+                        .await;
+                    enter(ports, &mut phases, Phase::Script);
+                    result
+                }
+                MacroRequest::EndRefused => {
+                    return Err(last_refusal.unwrap_or_else(|| Failure::Internal {
+                        detail: "a Macro ended with a refusal it was never answered".to_string(),
+                    }))
+                }
+            };
+            let refusal = match outcome {
+                Ok(written_snapshot) => {
+                    snapshot = written_snapshot;
+                    ports.announce_project();
+                    None
+                }
+                Err(failure) => {
+                    // A Script that rescues this goes on from what the other program wrote.
+                    if failure == Failure::ChangedElsewhere {
+                        snapshot = project.macro_snapshot(&target, vec![])?;
+                    }
+                    let reason = refusal_reason(&failure);
+                    last_refusal = Some(failure);
+                    Some(reason)
+                }
+            };
+            exchange.write_answer(&MacroAnswer {
+                snapshot: snapshot.clone(),
+                refusal,
+            })?;
+            step.write_line(ANSWER_LINE)?;
         }
-        ports.announce_project();
         Ok(())
     }
+
+    /// The Macro may have been translating.
+    async fn release_cancelled(&self) {
+        self.translation.server().release_cancelled().await;
+    }
+}
+
+/// Why `failure` refused what a Macro asked for, as its Script reads it: the code the webview words
+/// it by, then the data beside it, as in `unordered-times (number: 2)`.
+fn refusal_reason(failure: &Failure) -> String {
+    let value = match failure {
+        Failure::Script { failure } => serde_json::to_value(failure),
+        other => serde_json::to_value(other),
+    };
+    let Ok(serde_json::Value::Object(mut fields)) = value else {
+        return format!("{failure:?}");
+    };
+    let code = ["code", "kind"]
+        .iter()
+        .find_map(|key| fields.shift_remove(*key))
+        .map_or_else(String::new, |code| json_text(&code));
+    if fields.is_empty() {
+        return code;
+    }
+    let data: Vec<String> = fields
+        .iter()
+        .map(|(key, value)| format!("{key}: {}", json_text(value)))
+        .collect();
+    format!("{code} ({})", data.join(", "))
+}
+
+/// `value` as text, a string without its quotes.
+fn json_text(value: &serde_json::Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_string)
 }
 
 /// The text the Export Format `id` of `script` makes of `input`, run by `tsuzuri` through
@@ -318,7 +427,7 @@ pub async fn make_export_text(
         steps,
         SCRIPT_STEP,
         tsuzuri,
-        &step_args("format", script, id, &input_path, &output),
+        &step_args("format", script, id, [&input_path, &output]),
         |_| {},
         |_| {},
     )
@@ -335,23 +444,31 @@ fn internal_failure(error: serde_json::Error) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, LazyLock};
 
     use tokio::sync::mpsc::{channel, Receiver, Sender};
 
     use super::*;
+    use crate::model_source::ModelSource;
     use crate::project::RunningMode;
     use crate::segment_change::SegmentChange;
     use crate::steps::{ModeLock, StepEvent};
-    use crate::test_support::{directory_of, project_in, TempDir};
+    use crate::test_support::{directory_of, project_in, Response, TempDir};
+    use crate::toolchain::{Choices, ModelSettings, ModelSlot, Resolver, LLAMA};
     use crate::transcript::Transcript;
+    use crate::translation::fake_llama::{echo_lines, translations, FakeLlama, Replies};
+    use crate::translation::{ResidentLlama, TranslationSettings};
 
     /// Runs each script Step in this process, as the app's child would, so a test needs no
-    /// built executable; one asked to hang never ends until stopped.
+    /// built executable; one asked to hang never ends until stopped, nor does a llama-server, which
+    /// a fake answers for.
     #[derive(Default)]
     struct InProcessSteps {
         started: AtomicUsize,
+        /// The input of each script Step started, by its PID.
+        inputs: Mutex<Vec<std::io::PipeWriter>>,
         stopped: AtomicUsize,
         is_hanging: bool,
         hanging: Mutex<Vec<Sender<StepEvent>>>,
@@ -363,30 +480,67 @@ mod tests {
             _program: &Path,
             args: &[String],
         ) -> Result<(Receiver<StepEvent>, u32), String> {
-            self.started.fetch_add(1, Ordering::SeqCst);
             let (events, receiver) = channel(16);
+            if args.first().map(String::as_str) != Some(SCRIPT_ARGUMENT) {
+                self.hanging.lock().unwrap().push(events);
+                return Ok((receiver, u32::MAX));
+            }
+            self.started.fetch_add(1, Ordering::SeqCst);
+            let (stdin, input) = std::io::pipe().unwrap();
+            let pid = {
+                let mut inputs = self.inputs.lock().unwrap();
+                inputs.push(input);
+                inputs.len() as u32 - 1
+            };
             if self.is_hanging {
                 self.hanging.lock().unwrap().push(events);
-                return Ok((receiver, 0));
+                return Ok((receiver, pid));
             }
             let args: Vec<String> = std::iter::once("tsuzuri".to_string())
                 .chain(args.iter().cloned())
                 .collect();
             std::thread::spawn(move || {
                 let mut stderr = Vec::new();
-                let code = subcommand::run_script_subcommand(&args, &mut stderr);
+                let code = subcommand::run_script_subcommand(
+                    &args,
+                    &mut std::io::BufReader::new(stdin),
+                    &mut StdoutLines(&events),
+                    &mut stderr,
+                );
                 for line in String::from_utf8_lossy(&stderr).lines() {
                     let _ = events.blocking_send(StepEvent::Stderr(line.to_string()));
                 }
                 let _ = events.blocking_send(StepEvent::Exit(code));
             });
-            Ok((receiver, 0))
+            Ok((receiver, pid))
+        }
+
+        fn write_line(&self, pid: u32, line: &str) -> Result<(), String> {
+            writeln!(self.inputs.lock().unwrap()[pid as usize], "{line}")
+                .map_err(|error| error.to_string())
         }
 
         fn stop(&self, _pid: u32) {}
 
         fn stop_started(&self) {
             self.stopped.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Sends each line written to it as one a script Step wrote to its stdout, one write a line.
+    struct StdoutLines<'a>(&'a Sender<StepEvent>);
+
+    impl Write for StdoutLines<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let text = String::from_utf8_lossy(bytes);
+            for line in text.lines().filter(|line| !line.is_empty()) {
+                let _ = self.0.blocking_send(StepEvent::Stdout(line.to_string()));
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 
@@ -587,6 +741,23 @@ mod tests {
         (dir, current, script)
     }
 
+    /// What a Macro that translates nothing is given.
+    fn no_translation_tools() -> TranslationTools<'static> {
+        static RESIDENT: LazyLock<ResidentLlama> = LazyLock::new(ResidentLlama::default);
+        TranslationTools {
+            resolver: Resolver {
+                bundled_dir: PathBuf::new(),
+                choices: Choices::default(),
+                search_dirs: vec![],
+            },
+            model_settings: ModelSettings::default(),
+            settings: TranslationSettings::default(),
+            preset_dir: PathBuf::new(),
+            resident: &RESIDENT,
+            ready_timeout: Duration::from_secs(5),
+        }
+    }
+
     // @behavior SR-029
     #[test]
     fn holds_every_subtitle_while_a_macro_runs() {
@@ -613,6 +784,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            translation: &no_translation_tools(),
         };
 
         crate::steps::run_mode(
@@ -635,6 +807,433 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0, 2_000, "你好，世界")]
         );
+    }
+
+    /// Runs the Macro `source` registers as `edit` on the Current Resource of `current`, from `dir`.
+    async fn run_edits(
+        dir: &TempDir,
+        current: &CurrentProject,
+        source: &str,
+    ) -> Result<(), Failure> {
+        let script = dir.path().join("edit.rb");
+        std::fs::write(&script, source).unwrap();
+        let lock = ModeLock::default();
+        let run = lock.begin(InProcessSteps::default()).await;
+        let mode = MacroMode {
+            tsuzuri: Path::new("tsuzuri"),
+            script: &script,
+            id: "edit",
+            checked_segments: vec![],
+            work: &dir.path().join("work"),
+            translation: &no_translation_tools(),
+        };
+        crate::steps::run_mode(
+            &mode,
+            &run,
+            current,
+            Phases::start("macro", Phase::Preparation),
+        )
+        .await
+    }
+
+    fn texts_in(dir: &TempDir) -> Vec<String> {
+        cues_of(&dir.path().join("ep01.srt"))
+            .into_iter()
+            .map(|(.., text)| text)
+            .collect()
+    }
+
+    // @behavior SR-053
+    #[tokio::test]
+    async fn keeps_the_edits_before_a_macro_fails() {
+        let (dir, current, _script) = macro_fixture("sr-macro-fails");
+
+        let result = run_edits(
+            &dir,
+            &current,
+            "Tsuzuri.macro(:edit) { |c| c.edit { |s| s.segments.take(1) }; raise 'boom' }",
+        )
+        .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "boom".to_string(),
+        };
+        assert_eq!(
+            (result, texts_in(&dir)),
+            (Err(raised.into()), vec!["你好".to_string()])
+        );
+    }
+
+    // @behavior SR-054
+    #[tokio::test]
+    async fn undoes_the_edits_of_a_macro_one_at_a_time() {
+        let (dir, current, _script) = macro_fixture("sr-macro-undo");
+        run_edits(
+            &dir,
+            &current,
+            "Tsuzuri.macro(:edit) { |c| c.edit { |s| s.segments.take(1) }; c.edit { |s| [] } }",
+        )
+        .await
+        .unwrap();
+
+        let mut steps = vec![texts_in(&dir).len()];
+        for _ in 0..2 {
+            current.undo().unwrap();
+            steps.push(texts_in(&dir).len());
+        }
+
+        assert_eq!(steps, [0, 1, 2]);
+    }
+
+    /// An edit that ends its first Segment before it starts, which is refused.
+    const REFUSED_EDIT: &str = "c.edit { |s| [s.segments[0].with(start_ms: 500, end_ms: 100)] }";
+
+    // @behavior SR-055
+    #[tokio::test]
+    async fn lets_a_script_go_on_from_an_edit_that_was_refused() {
+        let (dir, current, _script) = macro_fixture("sr-macro-rescue");
+        let source = format!(
+            "Tsuzuri.macro(:edit) {{ |c|
+               begin
+                 {REFUSED_EDIT}
+               rescue Tsuzuri::Error => error
+                 c.edit {{ |s| [s.segments[0].with(texts: {{ s.primary => error.message }})] }}
+               end
+             }}"
+        );
+
+        run_edits(&dir, &current, &source).await.unwrap();
+
+        assert_eq!(texts_in(&dir), ["invalid-times (number: 1)"]);
+    }
+
+    // @behavior SR-056
+    #[tokio::test]
+    async fn fails_a_macro_as_the_edit_it_did_not_rescue() {
+        let (dir, current, _script) = macro_fixture("sr-macro-refused");
+
+        let result = run_edits(
+            &dir,
+            &current,
+            &format!("Tsuzuri.macro(:edit) {{ |c| {REFUSED_EDIT} }}"),
+        )
+        .await;
+
+        assert_eq!(
+            result,
+            Err(ScriptFailure::InvalidTimes { number: 1 }.into())
+        );
+    }
+
+    #[test]
+    fn writes_the_reason_of_a_refusal_as_its_code_and_data() {
+        assert_eq!(
+            [
+                refusal_reason(&Failure::NoResource),
+                refusal_reason(&Failure::LlamaRequest {
+                    detail: "no answer".to_string()
+                }),
+                refusal_reason(&ScriptFailure::UnorderedTimes { number: 2 }.into()),
+            ],
+            [
+                "no-resource",
+                "llama-request (detail: no answer)",
+                "unordered-times (number: 2)"
+            ]
+        );
+    }
+
+    // @behavior SR-057
+    #[tokio::test]
+    async fn keeps_the_edits_before_a_macro_is_cancelled() {
+        let (dir, current, script) = macro_fixture("sr-macro-cancel");
+        std::fs::write(
+            &script,
+            "Tsuzuri.macro(:edit) { |c| c.edit { |s| s.segments.take(1) }; 30_000_000.times {} }",
+        )
+        .unwrap();
+        let lock = ModeLock::default();
+        let run = lock.begin(InProcessSteps::default()).await;
+        let mode = MacroMode {
+            tsuzuri: Path::new("tsuzuri"),
+            script: &script,
+            id: "edit",
+            checked_segments: vec![],
+            work: &dir.path().join("work"),
+            translation: &no_translation_tools(),
+        };
+        let cancel_once_written = async {
+            while texts_in(&dir).len() > 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            lock.cancel();
+        };
+
+        let (result, ()) = tokio::join!(
+            crate::steps::run_mode(
+                &mode,
+                &run,
+                &current,
+                Phases::start("macro", Phase::Preparation),
+            ),
+            cancel_once_written
+        );
+
+        assert_eq!(
+            (
+                result,
+                texts_in(&dir),
+                run.ports().stopped.load(Ordering::SeqCst)
+            ),
+            (Err(Failure::ModeCancelled), vec!["你好".to_string()], 1)
+        );
+    }
+
+    const TWO_CUES_IN_JAPANESE: &str = "1\n00:00:00,000 --> 00:00:01,000\nJA1\n\n\
+        2\n00:00:01,000 --> 00:00:02,000\nJA2\n";
+
+    /// A Project of `ep01`, two Segments of one Speaker already translated into Japanese, and `ep02`,
+    /// with a llama-server answering through its replies.
+    struct TranslatingMacro {
+        dir: TempDir,
+        current: CurrentProject,
+        llama: FakeLlama,
+        resident: ResidentLlama,
+        lock: ModeLock,
+    }
+
+    impl TranslatingMacro {
+        fn new(name: &str, replies: Replies) -> TranslatingMacro {
+            let subtitles = [
+                ("ep01.srt", TWO_CUES),
+                ("ep01.ja.srt", TWO_CUES_IN_JAPANESE),
+                ("ep02.srt", TWO_CUES),
+            ];
+            TranslatingMacro::with_subtitles(name, &subtitles, replies)
+        }
+
+        fn with_subtitles(
+            name: &str,
+            subtitles: &[(&str, &str)],
+            replies: Replies,
+        ) -> TranslatingMacro {
+            let dir = directory_of(name, subtitles);
+            let llama = FakeLlama::serve(replies);
+            TranslatingMacro {
+                current: project_in(&dir),
+                resident: ResidentLlama::with_port(llama.port()),
+                llama,
+                dir,
+                lock: ModeLock::default(),
+            }
+        }
+
+        /// Runs `body`, taking `c`, as a Macro, beside `meanwhile`.
+        async fn run_beside(
+            &self,
+            body: &str,
+            meanwhile: impl std::future::Future<Output = ()>,
+        ) -> Result<(), Failure> {
+            let script = self.dir.path().join("translate.rb");
+            std::fs::write(&script, format!("Tsuzuri.macro(:edit) {{ |c| {body} }}")).unwrap();
+            self.run_script_beside(&script, "edit", meanwhile).await
+        }
+
+        /// Runs the Macro `id` of `script` with the second Segment checked, beside `meanwhile`.
+        async fn run_script_beside(
+            &self,
+            script: &Path,
+            id: &str,
+            meanwhile: impl std::future::Future<Output = ()>,
+        ) -> Result<(), Failure> {
+            let mut choices = Choices::default();
+            choices.choose(LLAMA, self.dir.file("llama-server"));
+            let mut model_settings = ModelSettings::default();
+            model_settings.choose(
+                ModelSlot::Translation,
+                ModelSource::File {
+                    path: self.dir.file("qwen3-4b.gguf"),
+                },
+            );
+            let no_tools = no_translation_tools();
+            let tools = TranslationTools {
+                resolver: Resolver {
+                    choices,
+                    ..no_tools.resolver
+                },
+                model_settings,
+                preset_dir: self.dir.path().join("preset"),
+                resident: &self.resident,
+                ..no_tools
+            };
+            let mode = MacroMode {
+                tsuzuri: Path::new("tsuzuri"),
+                script,
+                id,
+                checked_segments: vec![1],
+                work: &self.dir.path().join("work"),
+                translation: &tools,
+            };
+            let run = self.lock.begin(InProcessSteps::default()).await;
+            let phases = Phases::start("macro", Phase::Preparation);
+            let (result, ()) = tokio::join!(
+                crate::steps::run_mode(&mode, &run, &self.current, phases),
+                meanwhile
+            );
+            result
+        }
+
+        async fn run(&self, body: &str) -> Result<(), Failure> {
+            self.run_beside(body, async {}).await
+        }
+
+        async fn wait_for_a_request(&self) {
+            while !self.has_logged("chat") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        fn has_logged(&self, entry: &str) -> bool {
+            self.llama
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line == entry)
+        }
+
+        /// The texts of the subtitle `name`.
+        fn texts(&self, name: &str) -> Vec<String> {
+            cues_of(&self.dir.path().join(name))
+                .into_iter()
+                .map(|(.., text)| text)
+                .collect()
+        }
+    }
+
+    const MERGE: &str =
+        "c.edit { |s| [s.segments[0].with(end_ms: 2000, texts: { s.primary => '你好，世界' })] }";
+
+    // @behavior SR-059
+    #[tokio::test]
+    async fn translates_what_the_edit_before_wrote() {
+        let fixture = TranslatingMacro::new("sr-translate", Replies::default());
+
+        fixture
+            .run(&format!("{MERGE}; c.translate(to: 'ja')"))
+            .await
+            .unwrap();
+        let translated = fixture.texts("ep01.ja.srt");
+        fixture.current.undo().unwrap();
+        let undone = (fixture.texts("ep01.srt"), fixture.texts("ep01.ja.srt"));
+
+        assert_eq!(translated, ["EN:你好，世界"]);
+        assert_eq!(undone, (vec!["你好，世界".to_string()], vec![]));
+        assert!(fixture.has_logged("unload"));
+    }
+
+    // @behavior SR-060
+    #[tokio::test]
+    async fn translates_only_the_segments_a_macro_names() {
+        let fixture = TranslatingMacro::new("sr-translate-segments", Replies::default());
+
+        fixture
+            .run("c.translate(to: 'ja', segments: [1])")
+            .await
+            .unwrap();
+
+        assert_eq!(fixture.texts("ep01.ja.srt"), ["JA1", "EN:世界"]);
+    }
+
+    // @behavior SR-067
+    #[tokio::test]
+    async fn keeps_the_checked_segments_through_a_translation() {
+        let fixture = TranslatingMacro::new("sr-translate-checked", Replies::default());
+
+        let result = fixture
+            .run("c.translate(to: 'ja', segments: c.snapshot.checked); raise c.snapshot.checked.inspect")
+            .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "[1]".to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+        assert_eq!(fixture.texts("ep01.ja.srt"), ["JA1", "EN:世界"]);
+    }
+
+    // @behavior SR-063
+    #[tokio::test]
+    async fn raises_a_translation_that_failed_and_shows_none_of_it() {
+        let fixture = TranslatingMacro::new(
+            "sr-translate-fails",
+            Replies {
+                translation: Box::new(|_| Response {
+                    status: 500,
+                    ..Response::default()
+                }),
+                ..Replies::default()
+            },
+        );
+
+        let result = fixture
+            .run(&format!("{MERGE}; begin; c.translate(to: 'ja'); rescue Tsuzuri::Error => e; raise e.message[0, 13]; end"))
+            .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "llama-request".to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+        assert_eq!(fixture.texts("ep01.srt"), ["你好，世界"]);
+        assert!(fixture.has_logged("unload"));
+    }
+
+    // @behavior SR-064
+    #[tokio::test]
+    async fn frees_the_model_when_a_macro_is_cancelled_while_it_translates() {
+        let fixture = TranslatingMacro::new("sr-translate-cancel", slow_replies());
+
+        let result = fixture
+            .run_beside(&format!("{MERGE}; c.translate(to: 'ja')"), async {
+                fixture.wait_for_a_request().await;
+                fixture.lock.cancel();
+            })
+            .await;
+
+        assert_eq!(result, Err(Failure::ModeCancelled));
+        assert_eq!(fixture.texts("ep01.srt"), ["你好，世界"]);
+        assert!(fixture.has_logged("unload"));
+    }
+
+    /// Replies that take long enough for something else to happen while they are made.
+    fn slow_replies() -> Replies {
+        Replies {
+            translation: Box::new(|(_, lines)| {
+                std::thread::sleep(Duration::from_millis(300));
+                translations(echo_lines(lines))
+            }),
+            ..Replies::default()
+        }
+    }
+
+    // @behavior SR-065
+    #[tokio::test]
+    async fn translates_the_resource_a_macro_started_on_once_another_is_selected() {
+        let fixture = TranslatingMacro::new("sr-translate-switch", slow_replies());
+
+        let result = fixture
+            .run_beside("c.translate(to: 'ja'); c.edit(&:segments)", async {
+                fixture.wait_for_a_request().await;
+                fixture.current.select("ep02").unwrap();
+            })
+            .await;
+
+        assert_eq!(result, Err(Failure::NoResource));
+        assert_eq!(fixture.texts("ep01.ja.srt"), ["EN:你好", "EN:世界"]);
+        assert_eq!(
+            fixture.current.view().unwrap().current_resource(),
+            Some("ep02")
+        );
+        assert!(!fixture.dir.path().join("ep02.ja.srt").exists());
     }
 
     // @behavior SR-031
@@ -711,6 +1310,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            translation: &no_translation_tools(),
         };
 
         crate::steps::run_mode(
@@ -745,6 +1345,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![0],
             work: &dir.path().join("work"),
+            translation: &no_translation_tools(),
         };
 
         crate::steps::run_mode(
@@ -775,6 +1376,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            translation: &no_translation_tools(),
         };
         crate::steps::run_mode(
             &mode,
@@ -785,6 +1387,75 @@ mod tests {
         .await
         .unwrap();
         cues_of(&dir.path().join("ep01.srt"))
+    }
+
+    /// The original and the English texts the example Macro translating sentences leaves of `srt`,
+    /// run with the second Segment checked.
+    async fn sentences_translated(name: &str, srt: &str) -> [Vec<String>; 2] {
+        let replies = Replies {
+            translation: Box::new(|(_, lines)| {
+                translations(
+                    lines
+                        .into_iter()
+                        .map(|(index, _)| (index, format!("Line {index}")))
+                        .collect(),
+                )
+            }),
+            ..Replies::default()
+        };
+        let fixture = TranslatingMacro::with_subtitles(name, &[("ep01.srt", srt)], replies);
+        fixture
+            .run_script_beside(
+                &example("translate_sentences.rb"),
+                "translate_sentences",
+                async {},
+            )
+            .await
+            .unwrap();
+        [fixture.texts("ep01.srt"), fixture.texts("ep01.en.srt")]
+    }
+
+    // @behavior SR-069
+    #[tokio::test]
+    async fn joins_a_cut_sentence_before_the_example_macro_translates() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\n我們用 machine\n\n2\n00:00:01,000 --> 00:00:02,000\nlearning 做這件\n\n3\n00:00:02,000 --> 00:00:03,000\n事。\n\n4\n00:00:03,000 --> 00:00:04,000\n你好\n";
+
+        assert_eq!(
+            sentences_translated("sr-example-sentence", srt).await,
+            [
+                ["我們用 machine learning 做這件事。", "你好"],
+                ["Line 0", "Line 1"],
+            ]
+        );
+    }
+
+    // @behavior SR-070
+    #[tokio::test]
+    async fn ends_a_sentence_at_a_silence_or_another_speaker_with_the_example_macro() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A\n\n2\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容B\n\n3\n00:00:03,000 --> 00:00:04,000\nSpeaker 2: 內容C\n";
+
+        let [originals, _] = sentences_translated("sr-example-sentence-pause", srt).await;
+
+        assert_eq!(originals, ["內容A", "內容B", "內容C"]);
+    }
+
+    // @behavior SR-071
+    #[tokio::test]
+    async fn ends_a_long_sentence_without_punctuation_with_the_example_macro() {
+        let srt: String = (0..10)
+            .map(|index| {
+                format!(
+                    "{}\n00:00:{index:02},000 --> 00:00:{:02},000\n一二三四五六七八九\n\n",
+                    index + 1,
+                    index + 1
+                )
+            })
+            .collect();
+
+        let [originals, _] = sentences_translated("sr-example-sentence-long", &srt).await;
+
+        let lengths: Vec<usize> = originals.iter().map(|text| text.chars().count()).collect();
+        assert_eq!(lengths, [54, 36]);
     }
 
     // @behavior SR-049

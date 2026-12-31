@@ -229,22 +229,38 @@ impl Project {
         }
     }
 
-    /// What a translation of the Current Resource into `target` starts from: its Segments and
-    /// that translation as the files hold them.
-    pub(super) fn translation_source(
-        &self,
+    /// Starts a translation of the named Resource into `target`, or of only its Segments at
+    /// `indexes`, refused when it does not have them, answering what it starts from: the Segments
+    /// and that translation as the files hold them. Translating chosen Segments again also shows
+    /// `target` while the Resource is current.
+    pub(super) fn start_translation(
+        &mut self,
+        name: &str,
         target: Language,
+        indexes: Option<&[usize]>,
     ) -> Result<TranslationSource, Failure> {
-        let current = self.current()?;
-        Ok(TranslationSource {
+        let source = TranslationSource {
             directory: self.directory.clone(),
-            name: current.name.clone(),
+            name: name.to_string(),
             transcript: self
-                .resource(&current.name)?
+                .resource(name)?
                 .transcript(Some(target), &self.speaker_names(Some(target)))?,
             language: self.language,
             model: self.options.models.translation.clone(),
-        })
+        };
+        let count = source.transcript.segments.len();
+        if let Some(index) = indexes
+            .iter()
+            .copied()
+            .flatten()
+            .find(|index| **index >= count)
+        {
+            return Err(missing_segment(*index));
+        }
+        if indexes.is_some() && self.is_current(name) {
+            self.show_translation(Some(target))?;
+        }
+        Ok(source)
     }
 
     /// Reads the Current Resource's Transcript from its files, with the same translation shown,
@@ -700,13 +716,12 @@ impl Project {
     /// The Snapshot a Script reads of the Current Resource, with the Checked Segments at
     /// `checked_segments`.
     pub(super) fn script_snapshot(
-        &mut self,
+        &self,
+        name: &str,
         checked_segments: Vec<usize>,
     ) -> Result<Snapshot, Failure> {
-        self.read_current_transcript()?;
-        let current = self.current()?;
-        let original = current.transcript.segments.clone();
-        let resource = self.resource(&current.name)?;
+        let resource = self.resource(name)?;
+        let original = resource.transcript(None, &HashMap::new())?.segments;
         let mut translations = Vec::new();
         for (language, _) in &resource.translations {
             let speaker_names = self.speaker_names(Some(*language));
@@ -728,11 +743,11 @@ impl Project {
     /// What an Export Format is handed: the Snapshot of the Current Resource, and the export
     /// options with what each Speaker is called in the translation shown.
     pub(super) fn export_input(
-        &mut self,
+        &self,
         has_speakers: bool,
         has_blank_lines: bool,
     ) -> Result<ExportInput, Failure> {
-        let snapshot = self.script_snapshot(vec![])?;
+        let snapshot = self.script_snapshot(&self.current()?.name, vec![])?;
         let speaker_names = self.speaker_names(self.current()?.translation);
         Ok(ExportInput {
             snapshot,
@@ -753,8 +768,10 @@ impl Project {
     /// Writes `segments`, which a Script returned, over the Current Resource's original and each
     /// of its translations, once they keep the rules of a Segment Change.
     pub(super) fn replace_segments(&mut self, segments: &[SnapshotSegment]) -> Result<(), Failure> {
-        let written = self.script_snapshot(vec![])?.written_subtitles(segments)?;
         let name = self.current()?.name.clone();
+        let written = self
+            .script_snapshot(&name, vec![])?
+            .written_subtitles(segments)?;
         let resource = self.resource(&name)?;
         let mut translations = Vec::new();
         for (language, segments) in written.translations {

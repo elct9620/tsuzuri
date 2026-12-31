@@ -346,6 +346,10 @@ mod tests {
             Ok((events, started_args.len() as u32))
         }
 
+        fn write_line(&self, _pid: u32, _line: &str) -> Result<(), String> {
+            Ok(())
+        }
+
         fn stop(&self, pid: u32) {
             self.stopped_pids.lock().unwrap().push(pid);
         }
@@ -363,6 +367,10 @@ mod tests {
             _args: &[String],
         ) -> Result<(tokio::sync::mpsc::Receiver<StepEvent>, u32), String> {
             Err("no such file".to_string())
+        }
+
+        fn write_line(&self, _pid: u32, _line: &str) -> Result<(), String> {
+            Ok(())
         }
 
         fn stop(&self, _pid: u32) {}

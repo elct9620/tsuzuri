@@ -3,8 +3,9 @@ use std::fmt::Write;
 
 use beni::Mrb;
 
+use super::exchange::{MacroAnswer, MacroRequest};
 use super::registry::{Registration, ScriptFailure};
-use super::snapshot::{ExportOptions, Snapshot, SnapshotSegment};
+use super::snapshot::{ExportOptions, Snapshot};
 
 const PRELUDE: &str = include_str!("prelude.rb");
 
@@ -46,21 +47,45 @@ impl ScriptInterpreter {
         ))
     }
 
-    /// Runs the Macro registered as `id` on `snapshot`, answering the Segments of each edit it
-    /// made, in order.
-    pub fn record_macro_edits(
+    /// Runs the Macro registered as `id` on `snapshot` until it asks for something, answering what,
+    /// or none once it has ended.
+    pub fn start_macro(
         &self,
         id: &str,
         snapshot: &Snapshot,
-    ) -> Result<Vec<Vec<SnapshotSegment>>, ScriptFailure> {
-        let json: String = self.eval(&format!(
-            "Tsuzuri.__macro_edits_json({}, {})",
+    ) -> Result<Option<MacroRequest>, ScriptFailure> {
+        self.macro_request(&format!(
+            "Tsuzuri.__start_macro({}, {})",
             ruby_string(id),
             ruby_snapshot(snapshot)
-        ))?;
-        serde_json::from_str(&json).map_err(|error| ScriptFailure::Raised {
-            message: format!("an edit returned Segments Tsuzuri cannot read: {error}"),
-        })
+        ))
+    }
+
+    /// Goes on with the Macro started, given the `answer` to what it asked for, as `start_macro`
+    /// does.
+    pub fn resume_macro(
+        &self,
+        answer: &MacroAnswer,
+    ) -> Result<Option<MacroRequest>, ScriptFailure> {
+        self.macro_request(&format!(
+            "Tsuzuri.__resume_macro({}, {})",
+            ruby_snapshot(&answer.snapshot),
+            answer
+                .refusal
+                .as_deref()
+                .map_or("nil".to_string(), ruby_string)
+        ))
+    }
+
+    /// What the Macro asks for once `source` has run it on, none when it ended.
+    fn macro_request(&self, source: &str) -> Result<Option<MacroRequest>, ScriptFailure> {
+        self.eval::<Option<String>>(source)?
+            .map(|json| {
+                serde_json::from_str(&json).map_err(|error| ScriptFailure::Raised {
+                    message: format!("a Macro asked for what Tsuzuri cannot read: {error}"),
+                })
+            })
+            .transpose()
     }
 
     fn eval<T: beni::TryConvert>(&self, source: &str) -> Result<T, ScriptFailure> {
@@ -126,6 +151,7 @@ fn ruby_options(options: &ExportOptions) -> String {
 mod tests {
     use super::*;
     use crate::language::Language;
+    use crate::script::snapshot::SnapshotSegment;
 
     fn segment(start_ms: u64, end_ms: u64, speaker: &str, text: &str) -> SnapshotSegment {
         SnapshotSegment {
@@ -224,9 +250,17 @@ mod tests {
         assert_eq!(text, Ok("true false 阿福's".to_string()));
     }
 
+    /// The answer to a request carried out, leaving `segments`.
+    fn written_answer(segments: Vec<SnapshotSegment>) -> MacroAnswer {
+        MacroAnswer {
+            snapshot: snapshot(segments),
+            refusal: None,
+        }
+    }
+
     // @behavior SR-011
     #[test]
-    fn hands_back_the_segments_each_edit_returns() {
+    fn stops_a_macro_at_the_segments_its_edit_returns() {
         let interpreter = ScriptInterpreter::load(
             r##"
             Tsuzuri.macro :merge_runs do |context|
@@ -243,7 +277,7 @@ mod tests {
         )
         .unwrap();
 
-        let edits = interpreter.record_macro_edits(
+        let request = interpreter.start_macro(
             "merge_runs",
             &snapshot(vec![
                 segment(0, 1000, "Speaker 1", "內容A"),
@@ -251,15 +285,124 @@ mod tests {
             ]),
         );
 
+        let merged_segments = vec![segment(0, 2500, "Speaker 1", "內容A，內容B\"\\")];
         assert_eq!(
-            edits,
-            Ok(vec![vec![segment(
-                0,
-                2500,
-                "Speaker 1",
-                "內容A，內容B\"\\"
-            )]])
+            request,
+            Ok(Some(MacroRequest::Edit {
+                segments: merged_segments.clone()
+            }))
         );
+        assert_eq!(
+            interpreter.resume_macro(&written_answer(merged_segments)),
+            Ok(None)
+        );
+    }
+
+    // @behavior SR-052
+    #[test]
+    fn hands_the_next_edit_what_the_one_before_left() {
+        let interpreter = ScriptInterpreter::load(
+            r##"
+            Tsuzuri.macro :twice do |context|
+              context.edit(&:segments)
+              context.edit { |snapshot| [snapshot.segments.last] }
+            end
+            "##,
+        )
+        .unwrap();
+        interpreter
+            .start_macro("twice", &snapshot(vec![segment(0, 1000, "Speaker 1", "A")]))
+            .unwrap();
+
+        let request = interpreter.resume_macro(&written_answer(vec![
+            segment(0, 1000, "Speaker 1", "A"),
+            segment(1000, 2000, "Speaker 1", "B"),
+        ]));
+
+        assert_eq!(
+            request,
+            Ok(Some(MacroRequest::Edit {
+                segments: vec![segment(1000, 2000, "Speaker 1", "B")]
+            }))
+        );
+    }
+
+    /// What the Macro of `block` asks for, or how it ends, once its first request is refused.
+    fn after_refusal(block: &str) -> Result<Option<MacroRequest>, ScriptFailure> {
+        let interpreter =
+            ScriptInterpreter::load(&format!("Tsuzuri.macro(:refused) {{ |context| {block} }}"))
+                .unwrap();
+        interpreter
+            .start_macro("refused", &snapshot(vec![]))
+            .unwrap();
+        interpreter.resume_macro(&MacroAnswer {
+            snapshot: snapshot(vec![]),
+            refusal: Some("unordered-times (number: 2)".to_string()),
+        })
+    }
+
+    #[test]
+    fn raises_a_refusal_with_its_reason() {
+        assert_eq!(
+            after_refusal(
+                "begin; context.edit(&:segments); rescue Tsuzuri::Error => e; raise \"no: #{e.message}\"; end"
+            ),
+            Err(ScriptFailure::Raised {
+                message: "no: unordered-times (number: 2)".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn ends_a_macro_that_does_not_rescue_a_refusal_with_it() {
+        assert_eq!(
+            after_refusal("context.edit(&:segments)"),
+            Ok(Some(MacroRequest::EndRefused))
+        );
+    }
+
+    #[test]
+    fn stops_a_macro_within_a_loop() {
+        let interpreter = ScriptInterpreter::load(
+            "Tsuzuri.macro(:each) { |context| 2.times { [1].each { context.edit(&:segments) } } }",
+        )
+        .unwrap();
+        let answer = written_answer(vec![]);
+
+        let requests = [
+            interpreter.start_macro("each", &snapshot(vec![])),
+            interpreter.resume_macro(&answer),
+            interpreter.resume_macro(&answer),
+        ];
+
+        let edit = Ok(Some(MacroRequest::Edit { segments: vec![] }));
+        assert_eq!(requests, [edit.clone(), edit, Ok(None)]);
+    }
+
+    #[test]
+    fn refuses_a_call_from_a_fiber_of_the_scripts_own() {
+        let interpreter = ScriptInterpreter::load(
+            "Tsuzuri.macro(:own) { |context| Fiber.new { context.edit(&:segments) }.resume }",
+        )
+        .unwrap();
+
+        assert_eq!(
+            interpreter.start_macro("own", &snapshot(vec![])),
+            Err(ScriptFailure::Raised {
+                message: "call context from the Macro's own block, not from a Fiber".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn refuses_a_macro_that_yields_for_itself() {
+        let interpreter =
+            ScriptInterpreter::load("Tsuzuri.macro(:yields) { |context| Fiber.yield('mine') }")
+                .unwrap();
+
+        assert!(interpreter
+            .start_macro("yields", &snapshot(vec![]))
+            .is_err());
     }
 
     // @behavior SR-012
@@ -270,14 +413,115 @@ mod tests {
         )
         .unwrap();
 
-        let edits = interpreter.record_macro_edits("wrong", &snapshot(vec![]));
-
         assert_eq!(
-            edits,
+            interpreter.start_macro("wrong", &snapshot(vec![])),
             Err(ScriptFailure::Raised {
                 message: "edit must return an Array of Tsuzuri::Segment or nil".to_string()
             })
         );
+    }
+
+    /// A Macro of `body`, taking `c`, started on two Segments, `你好` and `世界`, translated into
+    /// Japanese alone.
+    fn macro_on_a_translation(
+        body: &str,
+    ) -> (
+        ScriptInterpreter,
+        Result<Option<MacroRequest>, ScriptFailure>,
+    ) {
+        let interpreter =
+            ScriptInterpreter::load(&format!("Tsuzuri.macro(:translate) {{ |c| {body} }}"))
+                .unwrap();
+        let request = interpreter.start_macro("translate", &translated_snapshot(&["J1", "J2"]));
+        (interpreter, request)
+    }
+
+    /// Two Segments, `你好` and `世界`, the first of them holding each of `translations`.
+    fn translated_snapshot(translations: &[&str]) -> Snapshot {
+        let mut segments = vec![
+            segment(0, 1000, "Speaker 1", "你好"),
+            segment(1000, 2000, "Speaker 1", "世界"),
+        ];
+        for (segment, translation) in segments.iter_mut().zip(translations) {
+            segment
+                .texts
+                .insert(Language::Japanese, translation.to_string());
+        }
+        Snapshot {
+            languages: vec![Language::TraditionalChinese, Language::Japanese],
+            ..snapshot(segments)
+        }
+    }
+
+    // @behavior SR-061
+    #[test]
+    fn answers_the_positions_a_translation_wrote() {
+        let (interpreter, request) =
+            macro_on_a_translation("raise c.translate(to: 'ja', segments: [1, 0, 1]).inspect");
+
+        let ending = interpreter.resume_macro(&MacroAnswer {
+            snapshot: translated_snapshot(&["J1"]),
+            refusal: None,
+        });
+
+        assert_eq!(
+            (request, ending),
+            (
+                Ok(Some(MacroRequest::Translate {
+                    to: Language::Japanese,
+                    segments: Some(vec![1, 0, 1])
+                })),
+                Err(ScriptFailure::Raised {
+                    message: "[0]".to_string()
+                })
+            )
+        );
+    }
+
+    fn raised_by(body: &str) -> String {
+        match macro_on_a_translation(body).1 {
+            Err(ScriptFailure::Raised { message }) => message,
+            other => panic!("raised nothing: {other:?}"),
+        }
+    }
+
+    // @behavior SR-062
+    #[test]
+    fn refuses_chosen_segments_of_a_language_without_a_translation() {
+        assert_eq!(
+            raised_by("c.translate(to: 'en', segments: [0])"),
+            "translate with segments needs a translation into en to write into"
+        );
+    }
+
+    #[test]
+    fn refuses_a_translation_that_cannot_be_asked_for() {
+        assert_eq!(
+            [
+                raised_by("c.translate(to: 'zh-TW')"),
+                raised_by("c.translate(to: 'ja', segments: [2])"),
+                raised_by("c.translate(to: 'ja', segments: 0)"),
+            ],
+            [
+                "translate needs a Language other than the original's",
+                "translate takes segments as positions in the Snapshot",
+                "translate takes segments as positions in the Snapshot"
+            ]
+        );
+    }
+
+    #[test]
+    fn asks_for_no_translation_of_no_segments() {
+        assert_eq!(
+            raised_by("raise c.translate(to: 'ja', segments: []).inspect"),
+            "[]"
+        );
+    }
+
+    #[test]
+    fn names_a_language_tsuzuri_does_not_translate_into() {
+        let message = raised_by("c.translate(to: 'fr')");
+        assert!(message.contains("`fr`"), "{message}");
     }
 
     // @behavior SR-013
@@ -298,15 +542,12 @@ mod tests {
     }
 
     #[test]
-    fn answers_no_edits_for_a_macro_that_leaves_the_segments() {
+    fn asks_for_nothing_when_an_edit_leaves_the_segments() {
         let interpreter =
             ScriptInterpreter::load("Tsuzuri.macro :none do |context| context.edit { nil } end")
                 .unwrap();
 
-        assert_eq!(
-            interpreter.record_macro_edits("none", &snapshot(vec![])),
-            Ok(vec![])
-        );
+        assert_eq!(interpreter.start_macro("none", &snapshot(vec![])), Ok(None));
     }
 
     #[test]

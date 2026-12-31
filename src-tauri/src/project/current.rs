@@ -13,7 +13,6 @@ use super::history::UndoHistory;
 use super::mode_hold::{
     is_always_written, is_written_by_edit, ModeHold, ModeProgress, RunningMode,
 };
-use super::opened_project::missing_segment;
 use super::versions::{ComparedCue, RevertPart, SubtitleVersions};
 use super::{
     translation_only, translation_srt, BackupKind, CleanupScope, DiarizationTarget, ExportKind,
@@ -298,14 +297,8 @@ impl CurrentProject {
     ) -> Result<(TranslationSource, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
         let project = held_project.project.as_mut().ok_or(Failure::NoProject)?;
-        let source = project.translation_source(target)?;
-        let count = source.transcript.segments.len();
-        if let Some(index) = indexes.iter().flatten().find(|index| **index >= count) {
-            return Err(missing_segment(*index));
-        }
-        if indexes.is_some() {
-            project.show_translation(Some(target))?;
-        }
+        let name = project.current()?.name.clone();
+        let source = project.start_translation(&name, target, indexes.as_deref())?;
         held_project.mode_hold = Some(ModeHold::new(
             &source.directory,
             &source.name,
@@ -503,11 +496,12 @@ impl CurrentProject {
         checked_segments: Vec<usize>,
     ) -> Result<(MacroTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
-        let project = held_project.project.as_mut().ok_or(Failure::NoProject)?;
+        let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
+        let name = project.current()?.name.clone();
         let target = MacroTarget {
             directory: project.directory.clone(),
-            name: project.current()?.name.clone(),
-            snapshot: project.script_snapshot(checked_segments)?,
+            snapshot: project.script_snapshot(&name, checked_segments)?,
+            name,
         };
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
@@ -518,13 +512,14 @@ impl CurrentProject {
     }
 
     /// Writes the Segments one edit of the Macro running on `target` returned, as one step of the
-    /// Undo History; refused once the Resource is no longer current, as the edit replaces what
-    /// the editor shows.
+    /// Undo History, answering the Snapshot of what was written, with no Segment checked, as those
+    /// checked have moved; refused once the Resource is no longer current, as the edit replaces
+    /// what the editor shows.
     pub fn write_macro_edit(
         &self,
         target: &MacroTarget,
         segments: &[SnapshotSegment],
-    ) -> Result<(), Failure> {
+    ) -> Result<Snapshot, Failure> {
         let mut held_project = self.lock();
         let project = held_project
             .project
@@ -534,7 +529,40 @@ impl CurrentProject {
             })
             .ok_or(Failure::NoResource)?;
         project.refuse_changed_elsewhere()?;
-        project.make_undoable_change(|project| project.replace_segments(segments))
+        project.make_undoable_change(|project| project.replace_segments(segments))?;
+        project.script_snapshot(&target.name, vec![])
+    }
+
+    /// The Snapshot of the Resource the Macro running on `target` started on as its files are now,
+    /// whichever Resource is current, with the Checked Segments at `checked_segments`.
+    pub fn macro_snapshot(
+        &self,
+        target: &MacroTarget,
+        checked_segments: Vec<usize>,
+    ) -> Result<Snapshot, Failure> {
+        self.lock()
+            .project
+            .as_ref()
+            .filter(|project| project.directory == target.directory)
+            .ok_or(Failure::NoResource)?
+            .script_snapshot(&target.name, checked_segments)
+    }
+
+    /// What a translation the Macro running on `macro_target` asks for starts from, of the Resource
+    /// the Macro started on, whichever is current now, as `hold_for_translation` answers it. The
+    /// Macro already holds every subtitle of it, so nothing more is held.
+    pub fn macro_translation_source(
+        &self,
+        macro_target: &MacroTarget,
+        target: Language,
+        indexes: Option<&[usize]>,
+    ) -> Result<TranslationSource, Failure> {
+        self.lock()
+            .project
+            .as_mut()
+            .filter(|project| project.directory == macro_target.directory)
+            .ok_or(Failure::NoResource)?
+            .start_translation(&macro_target.name, target, indexes)
     }
 
     /// Holds the Current Resource for a diarization to write, answering its media file and the
@@ -643,21 +671,21 @@ impl CurrentProject {
         });
     }
 
-    /// Shows the translations finished so far of the Segments `source` was taken with, by
-    /// position, and none after them; translating chosen Segments again shows only theirs.
-    pub fn show_translations(&self, source: &TranslationSource, translated_segments: &[Segment]) {
-        let mut held_project = self.lock();
-        let Some(hold) = held_project.mode_hold.as_mut() else {
-            return;
-        };
-        let indexes = match &hold.mode {
-            RunningMode::Translation {
-                indexes: Some(indexes),
-                ..
-            } => indexes.clone(),
-            _ => (0..source.transcript.segments.len()).collect(),
-        };
+    /// Shows the translations into `language` finished so far of the Segments `source` was taken
+    /// with, by position, and none after them; translating the Segments at `indexes` again shows
+    /// only theirs.
+    pub fn show_translations(
+        &self,
+        source: &TranslationSource,
+        language: Language,
+        indexes: Option<&[usize]>,
+        translated_segments: &[Segment],
+    ) {
         let translations = indexes
+            .map_or_else(
+                || (0..source.transcript.segments.len()).collect(),
+                <[usize]>::to_vec,
+            )
             .into_iter()
             .map(|index| {
                 let translation = translated_segments
@@ -666,7 +694,19 @@ impl CurrentProject {
                 (index, translation)
             })
             .collect();
-        hold.progress = Some(ModeProgress::Translations(translations));
+        self.change_progress(|progress| {
+            *progress = Some(ModeProgress::Translations {
+                language,
+                translations,
+            });
+        });
+    }
+
+    /// Shows the Resource as its files hold it again, once a translation a Macro asked for failed
+    /// partway while the Macro goes on.
+    pub fn end_progress(&self) {
+        self.change_progress(|progress| *progress = None);
+        self.mark_pending_batch(None);
     }
 
     fn change_progress(&self, change: impl FnOnce(&mut Option<ModeProgress>)) {
@@ -1006,7 +1046,9 @@ impl CurrentProject {
     /// The Snapshot a Script reads of the Current Resource, with the Checked Segments at
     /// `checked_segments`.
     pub fn script_snapshot(&self, checked_segments: Vec<usize>) -> Result<Snapshot, Failure> {
-        self.update_project(|project| project.script_snapshot(checked_segments))
+        self.read_project(|project| {
+            project.script_snapshot(&project.current()?.name, checked_segments)
+        })
     }
 
     /// What an Export Format is handed of the Current Resource, with the export options.
@@ -1015,7 +1057,7 @@ impl CurrentProject {
         has_speakers: bool,
         has_blank_lines: bool,
     ) -> Result<ExportInput, Failure> {
-        self.update_project(|project| project.export_input(has_speakers, has_blank_lines))
+        self.read_project(|project| project.export_input(has_speakers, has_blank_lines))
     }
 
     pub fn export_format_path(&self, extension: &str) -> Result<PathBuf, Failure> {

@@ -17,10 +17,15 @@
 
   const run = taskRun();
 
-  /** Where a step stands from the Phase running: before it negative, at it zero, after it positive. */
+  /** The step `phase` runs in: its own, or the Script's when only what a Macro asks for enters it. */
+  function stepOf(phases: Phase[], phase: Phase): Phase {
+    return phases.includes(phase) ? phase : "script";
+  }
+
+  /** Where a step stands from the one running: before it negative, at it zero, after it positive. */
   function offsetFromRunning(phases: Phase[], index: number): number {
     if (run.reachedPhase === null) return 1;
-    return index - phases.indexOf(run.reachedPhase);
+    return index - phases.indexOf(stepOf(phases, run.reachedPhase));
   }
 
   function show(event: CustomEvent<PipelineProgress>): void {

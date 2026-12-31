@@ -115,3 +115,11 @@ A Mode may end before it holds anything, as when a Component is missing, and the
 | Given | a Mode begun by its command |
 | When | the command ends before the Mode holds anything |
 | Then | the webview is told the Project may have changed |
+
+## `PR-013` Writing a line to a running Component
+
+| Step | Statement |
+| --- | --- |
+| Given | a Component running that writes back each line it reads |
+| When | `answer` is written to it |
+| Then | it writes the line `answer` |

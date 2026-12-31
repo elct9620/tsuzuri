@@ -247,7 +247,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
   腳本（script）是「字幕 → 腳本 → 字幕」的用例，規則是快照與註冊
 ```
 
-情境之間只經由共用核心的型別與 `CurrentProject` 往來，翻譯與轉錄都不直接讀寫專案目錄。
+情境之間只經由共用核心的型別與 `CurrentProject` 往來，翻譯與轉錄都不直接讀寫專案目錄。只有腳本例外，巨集經 `TranslationTools` 執行翻譯用例。
 
 ### 3.3 模組
 
@@ -311,6 +311,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | — | `script` | 應用 | 掃描、巨集與匯出格式的用例 |
 | `script/` | `snapshot` | 領域 | 快照與段落的轉換 |
 | `script/` | `registry` | 領域 | 註冊的項目、API 版本 |
+| `script/` | `exchange` | 轉接 | 巨集與 App 來回的檔案 |
 | `script/` | `interpreter` | 轉接 | mruby 與 prelude |
 | `script/` | `subcommand` | 介面 | `script` 子行程的入口 |
 | — | `steps` | 應用 | Step、`Mode`、`ModeRun`、轉成語音 |
@@ -328,7 +329,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | Port | 用例怎麼用 | Tauri 實作 | 測試 |
 |---|---|---|---|
 | `Progress` | 回報 Phase、百分比、專案已變更 | `AppHandle` 發出事件；`AppPorts` 轉交 | mock app 監聽事件 |
-| `Steps` | 啟動元件、逐行讀輸出、停止 | `AppPorts` 經由 `Processes` 與 shell plugin | 以 shell 腳本假裝元件 |
+| `Steps` | 啟動元件、逐行讀寫、停止 | `AppPorts` 經由 `Processes` 與 shell plugin | 以 shell 腳本假裝元件 |
 
 介面以 `.spec/contract/ports.md` 為準。Port 只有這兩個，讓用例不依賴 Tauri；其餘協作直接呼叫函式，例外列在 3.1。任務另有 `Mode` trait 統一形狀，見 3.11。`AppPorts` 記下它啟動的 PID，取消時只停這些。
 
@@ -402,6 +403,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | 說話者辨識 | 任務結束 | 原文與譯文的說話者 |
 | 翻譯 | 任務結束 | 整份譯文 |
 | 重譯 | 任務結束 | 勾選段的譯文 |
+| 巨集 | 每步完成 | 原文與每份譯文 |
 | 外部程式 | 任何時候 | 任何字幕 |
 
 雙語 SRT 由字幕產生，跟著寫入更新，不算寫入者。Rust 只在這些時機寫字幕；切換顯示的譯文、重新載入與任務進度都不寫字幕。
@@ -478,8 +480,9 @@ answer Phase timings
 | `TranscribeMode` | `hold_for_transcription` | ffmpeg、whisper-cli | `write_transcription` |
 | `DiarizeMode` | `hold_for_diarization` | ffmpeg、`diarize` | `write_speakers` |
 | `TranslateMode` | `hold_for_translation` | 常駐 router 載入 | `write_translations` |
+| `MacroMode` | `hold_for_macro` | `script`，翻譯時加上 router | 每步寫回 |
 
-轉錄與辨識先請常駐 llama-server 釋放模型。轉錄逐段 `push_segment`，翻譯分批 `show_translations` 並 `mark_pending_batch`，保留 N 秒後釋放模型。
+轉錄與辨識先請常駐 llama-server 釋放模型。轉錄逐段 `push_segment`，翻譯分批 `show_translations` 並 `mark_pending_batch`，保留 N 秒後釋放模型。巨集呼叫 `edit` 或 `translate` 就停下來，寫好才接著跑；翻譯沿用巨集的 hold，在同一個 `ModeRun` 執行 `TranslateMode`。
 
 ### 3.12 任務的規則
 

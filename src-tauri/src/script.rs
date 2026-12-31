@@ -775,6 +775,33 @@ mod tests {
         );
     }
 
+    /// What the example transcript writes of the `zh-TW` subtitle `srt`.
+    async fn example_transcript(name: &str, srt: &str) -> String {
+        let dir = directory_of(name, &[("ep01.srt", srt)]);
+        let input = project_in(&dir).export_input(true, true).unwrap();
+        make_export_text(
+            &InProcessSteps::default(),
+            Path::new("tsuzuri"),
+            &example("transcript.rb"),
+            "transcript",
+            &input,
+            &dir.path().join("work"),
+        )
+        .await
+        .unwrap()
+    }
+
+    // @behavior SR-044
+    #[tokio::test]
+    async fn writes_each_speakers_turn_with_the_example_transcript() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\nSpeaker 1: 內容A。\n\n2\n00:00:01,000 --> 00:00:02,000\nSpeaker 1: 內容B\n\n3\n00:00:02,000 --> 00:00:03,000\nSpeaker 1: 內容C\n\n4\n00:00:03,000 --> 00:00:04,000\nSpeaker 2: 內容D\n";
+
+        assert_eq!(
+            example_transcript("sr-example-transcript", srt).await,
+            "[00:00:00] Speaker 1\n內容A。內容B，內容C\n\n[00:00:03] Speaker 2\n內容D\n"
+        );
+    }
+
     // @behavior SR-032
     #[test]
     fn refuses_a_script_name_reaching_outside_the_folder() {

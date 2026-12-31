@@ -395,3 +395,12 @@ A menu reads the Scripts again when told, so an announcement for an unchanged sc
 | When | the Scripts are scanned again, unchanged and then changed |
 | Then | only the second scan announces `scripts-changed` |
 
+## `SR-044` Writing each Speaker's turn with the example transcript
+
+A transcript is read rather than played, so a run of one Speaker's Segments is one turn. A text ending without punctuation gets a comma before the next, and one ending with it is joined as it is.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/transcript.rb`, and Segments `內容A。`, `內容B` and `內容C` of `Speaker 1` then `內容D` of `Speaker 2` |
+| When | its Export Format writes them with Speakers |
+| Then | `Speaker 1` is written once above `內容A。內容B，內容C`, then `Speaker 2` above `內容D`, each beside the time its turn starts |

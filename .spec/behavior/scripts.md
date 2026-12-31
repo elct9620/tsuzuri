@@ -10,6 +10,7 @@ What a Script reads of the Current Resource and which Scripts Tsuzuri loads, so 
 - `src/ui/failure.test.ts`
 - `examples/scripts/*.rb`
 - `src/components/MacroMenu.test.ts`
+- `src/components/TaskProgress.test.ts`
 - `src/components/ExportMenu.test.ts`
 - `src/components/settings/general/Scripts.test.ts`
 
@@ -45,7 +46,7 @@ A blank translation already counts as none when a subtitle is written, so the Sn
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.0` and a Script opening with `# tsuzuri-api: 1.0` |
+| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 1.0` |
 | When | whether it loads is checked |
 | Then | it loads |
 
@@ -55,7 +56,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.0` and a Script opening with `# tsuzuri-api: 1.1` |
+| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 1.2` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -63,7 +64,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.0` and a Script opening with `# tsuzuri-api: 2.0` |
+| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 2.0` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -530,3 +531,93 @@ What a Component writes to its output is logged, so a Macro says there only that
 | Given | a Macro whose edit returns the Segment `你好` |
 | When | the app starts itself as `script macro` on it |
 | Then | its output is the line `request` alone, and the request file holds `你好` |
+
+## `SR-059` Translating in a Macro what the edit before wrote
+
+The translation starts with what the Translate dialog starts with, and is its own step of the Undo History.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with Segments `你好` and `世界`, and a Macro merging them into `你好，世界` and then translating into `ja` |
+| When | the Macro runs, and the change is undone once |
+| Then | `你好，世界` was translated as one Segment, and the undo takes back the translation alone |
+
+## `SR-060` Translating only the Segments a Macro names
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with two Segments translated into `ja`, and a Macro translating into `ja` the Segment at position 1 |
+| When | the Macro runs |
+| Then | the second Segment is translated again, and the first keeps its translation |
+
+## `SR-061` Answering the positions a translation wrote
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro translating the Segments at positions 1, 0 and 1 again |
+| When | only the Segment at position 0 holds a translation afterwards |
+| Then | the call answers position 0 alone |
+
+## `SR-062` Refusing chosen Segments of a Language without a translation
+
+The dialog translates chosen Segments again only into a translation there is; started from none, the file would hold those alone and look like a whole translation.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with no `en` translation, and a Macro translating into `en` the Segment at position 0 |
+| When | the Macro runs |
+| Then | it fails saying there is no translation into `en` to write into |
+
+## `SR-063` Raising in the Script why a translation failed
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro merging two Segments and then translating, and a llama-server failing every request |
+| When | the Macro runs |
+| Then | the call raises `Tsuzuri::Error` starting `llama-request`, the merged Segment stays, and the Model is freed |
+
+## `SR-064` Freeing the Model when a Macro is cancelled while it translates
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro translating what its edit merged |
+| When | it is cancelled |
+| Then | the Model is freed, and the merged Segment stays |
+
+## `SR-065` Translating the Resource a Macro started on once another is selected
+
+A translation takes long enough for the user to look at another Resource meanwhile. It is written where it belongs, as the Translate Mode's is, while an edit is still refused, since it replaces what the editor shows.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro on `ep01` translating and then editing |
+| When | `ep02` is selected while it translates |
+| Then | the translation of `ep01` is written, the edit fails as `no-resource`, and `ep02` is untouched |
+
+## `SR-066` Showing the translation a Macro asks for as it is made
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro on a Resource showing no translation, translating into `ja` |
+| When | its first Batch is translated, and the translation then fails |
+| Then | the editor shows the Batch in `ja`, then what the files hold again |
+
+## `SR-067` Keeping the Checked Segments through a translation
+
+A translation moves no Segment, so a Macro's later steps can still work on the Segments the user checked.
+
+| Step | Statement |
+| --- | --- |
+| Given | the second Segment checked, and a Macro translating the Checked Segments |
+| When | the translation is written |
+| Then | the Snapshot still has the second Segment checked |
+
+## `SR-068` Keeping the Script's step running while a Macro translates
+
+What a Macro asks for is up to its Script, so its Phases cannot be laid out ahead.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro running on the Current Resource |
+| When | a translate progress event of 63% with 132 done of 210 arrives |
+| Then | the editor lists preparing the Components as done and running the Script as the one running, and shows the Phase, its percentage and 132 / 210 |

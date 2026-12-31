@@ -229,22 +229,38 @@ impl Project {
         }
     }
 
-    /// What a translation of the Current Resource into `target` starts from: its Segments and
-    /// that translation as the files hold them.
-    pub(super) fn translation_source(
-        &self,
+    /// Starts a translation of the named Resource into `target`, or of only its Segments at
+    /// `indexes`, refused when it does not have them, answering what it starts from: the Segments
+    /// and that translation as the files hold them. Translating chosen Segments again also shows
+    /// `target` while the Resource is current.
+    pub(super) fn start_translation(
+        &mut self,
+        name: &str,
         target: Language,
+        indexes: Option<&[usize]>,
     ) -> Result<TranslationSource, Failure> {
-        let current = self.current()?;
-        Ok(TranslationSource {
+        let source = TranslationSource {
             directory: self.directory.clone(),
-            name: current.name.clone(),
+            name: name.to_string(),
             transcript: self
-                .resource(&current.name)?
+                .resource(name)?
                 .transcript(Some(target), &self.speaker_names(Some(target)))?,
             language: self.language,
             model: self.options.models.translation.clone(),
-        })
+        };
+        let count = source.transcript.segments.len();
+        if let Some(index) = indexes
+            .iter()
+            .copied()
+            .flatten()
+            .find(|index| **index >= count)
+        {
+            return Err(missing_segment(*index));
+        }
+        if indexes.is_some() && self.is_current(name) {
+            self.show_translation(Some(target))?;
+        }
+        Ok(source)
     }
 
     /// Reads the Current Resource's Transcript from its files, with the same translation shown,

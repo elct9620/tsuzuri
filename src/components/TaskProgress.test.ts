@@ -113,6 +113,22 @@ describe("TaskProgress", () => {
     ).not.toBeNull();
   });
 
+  // @behavior SR-068
+  it("keeps the Script running while its Macro translates", async () => {
+    await begin("script");
+
+    await report({
+      phase: "translate",
+      percent: 63,
+      count: { done_count: 132, total: 210 },
+    });
+
+    expect([
+      progressSteps(),
+      screen.queryByText("翻譯 63%，132 / 210", { selector: "p" }) !== null,
+    ]).toEqual([["✓準備元件", "◌執行腳本"], true]);
+  });
+
   // @behavior TX-029
   it("cancels a transcription from its progress", async () => {
     await begin("transcription");

@@ -1669,7 +1669,12 @@ fn keeps_what_a_mode_shows_when_the_project_is_reloaded() {
     let current = project_in(&dir);
     let source = current.translation_source().unwrap();
     let _hold = hold_ep01(&current, &dir, ENGLISH_TRANSLATION);
-    current.show_translations(&source, &[segment("你好", Some("Hello"))]);
+    current.show_translations(
+        &source,
+        Language::English,
+        None,
+        &[segment("你好", Some("Hello"))],
+    );
     std::fs::write(dir.path().join("ep02.srt"), cue("再見")).unwrap();
 
     current.reload().unwrap();
@@ -2225,7 +2230,7 @@ fn keeps_a_translation_whole_when_edited_after_a_translation_ended_early() {
     let source = current.translation_source().unwrap();
     {
         let _hold = hold_ep01(&current, &dir, ENGLISH_TRANSLATION);
-        current.show_translations(&source, &[]);
+        current.show_translations(&source, Language::English, None, &[]);
     }
 
     current

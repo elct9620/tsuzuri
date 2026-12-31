@@ -36,6 +36,29 @@ module Tsuzuri
       @snapshot
     end
 
+    # Translates the original into the Language `to` with what the Translate dialog starts with:
+    # every Segment, written over a translation there already is, or only those at `segments`,
+    # positions in the Snapshot, again into that translation. Answers the positions asked for that
+    # hold a text in `to` afterwards.
+    def translate(to:, segments: nil)
+      language = to.to_s
+      raise Error, "translate needs a Language other than the original's" if language == @snapshot.primary
+
+      count = @snapshot.segments.size
+      unless segments.nil?
+        unless segments.is_a?(Array) && segments.all? { |at| at.is_a?(Integer) && at >= 0 && at < count }
+          raise Error, "translate takes segments as positions in the Snapshot"
+        end
+        return [] if segments.empty?
+        unless @snapshot.languages.include?(language)
+          raise Error, "translate with segments needs a translation into #{language} to write into"
+        end
+      end
+
+      __ask({ kind: "translate", to: language, segments: segments })
+      (segments || (0...count).to_a).uniq.sort.select { |at| @snapshot.segments[at].texts.key?(language) }
+    end
+
     # Whether `error` is the refusal Tsuzuri last answered.
     def __refusal?(error)
       error.equal?(@refusal)

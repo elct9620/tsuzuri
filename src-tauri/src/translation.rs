@@ -1,6 +1,4 @@
-use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -13,13 +11,13 @@ use crate::project::{CurrentProject, ResourceHold, Restoration, SegmentSpan, Tra
 use crate::steps::{Mode, ModeRun, Steps};
 use crate::timing::Phase;
 use crate::timing::{PhaseTiming, Phases};
-use crate::toolchain::{ModelSettings, ModelSlot};
+use crate::toolchain::{self, ModelSettings, ModelSlot, Resolver};
 use crate::transcript::Segment;
 
 mod batching;
 pub mod commands;
 #[cfg(test)]
-mod fake_llama;
+pub mod fake_llama;
 mod llama;
 mod prompt;
 mod repair;
@@ -45,6 +43,16 @@ pub struct TranslationOptions {
     is_simplified_cleaned: bool,
 }
 
+impl TranslationOptions {
+    /// What the Translate dialog starts with, given the translation settings.
+    pub fn starting_with(settings: &TranslationSettings) -> TranslationOptions {
+        TranslationOptions {
+            is_simplified_cleaned: settings.is_simplified_cleaned,
+            ..TranslationOptions::default()
+        }
+    }
+}
+
 /// Everything a translation is asked to do besides the Project it reads.
 pub struct TranslationPlan {
     /// The Language to translate into; the Project's Primary Language is where it starts from.
@@ -66,14 +74,21 @@ impl TranslationPlan {
 pub enum TranslationScope {
     /// Every Segment, written as a new translation file.
     Whole,
-    /// Those at these positions, translated again into the translation shown and written as one
-    /// change, each other keeping its translation.
+    /// Those at these positions, in order and each once, translated again into the translation
+    /// there is and written as one change, each other keeping its translation.
     Segments(Vec<usize>),
 }
 
 impl TranslationScope {
+    /// Only the Segments at `indexes`, however often and in whatever order they are named.
+    pub fn of_segments(mut indexes: Vec<usize>) -> TranslationScope {
+        indexes.sort_unstable();
+        indexes.dedup();
+        TranslationScope::Segments(indexes)
+    }
+
     /// The positions of the Segments translated again, or none for every Segment.
-    fn indexes(&self) -> Option<&[usize]> {
+    pub fn indexes(&self) -> Option<&[usize]> {
         match self {
             TranslationScope::Whole => None,
             TranslationScope::Segments(indexes) => Some(indexes),
@@ -150,6 +165,56 @@ pub fn llama_server<'a>(
     }
 }
 
+impl LlamaServer<'_> {
+    /// A cancelled translation leaves the Resident llama-server running, so its Model is freed as
+    /// after any other translation.
+    pub async fn release_cancelled(&self) {
+        if let LlamaServer::Router { resident, keep, .. } = self {
+            resident.release_after(*keep).await;
+        }
+    }
+}
+
+/// What this machine translates with, as its settings say. Finding llama-server runs it, so it is
+/// looked for only once something is translated.
+pub struct TranslationTools<'a> {
+    pub resolver: Resolver,
+    pub model_settings: ModelSettings,
+    pub settings: TranslationSettings,
+    /// Where the Resident llama-server's preset is written.
+    pub preset_dir: PathBuf,
+    pub resident: &'a ResidentLlama,
+    pub ready_timeout: Duration,
+}
+
+impl TranslationTools<'_> {
+    pub fn server(&self) -> LlamaServer<'_> {
+        llama_server(&self.settings, self.resident, &self.preset_dir)
+    }
+
+    /// Translates `source` as `plan` asks within `run`, a Mode Run already holding what it writes.
+    pub async fn translate<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        source: TranslationSource,
+        plan: &TranslationPlan,
+    ) -> Result<Translation, Failure> {
+        let phases = Phases::start(TranslateMode::NAME, Phase::Preparation);
+        let [llama] =
+            toolchain::find_ready_executables(self.resolver.clone(), [toolchain::LLAMA]).await?;
+        TranslateMode {
+            llama: &llama,
+            model_settings: &self.model_settings,
+            plan,
+            server: &self.server(),
+            ready_timeout: self.ready_timeout,
+        }
+        .run(run, project, source, phases)
+        .await
+    }
+}
+
 /// The Translate Mode on the Current Resource: translates its Primary Language subtitle, whole or
 /// its chosen Segments, as `plan` asks, on `server`.
 pub struct TranslateMode<'a> {
@@ -212,8 +277,7 @@ impl Mode for TranslateMode<'_> {
             chosen_indexes: plan.scope.indexes().unwrap_or_default(),
         };
         enter(ports, &mut phases, Phase::Loading);
-        let is_cleaned = plan.is_simplified_cleaned();
-        let on_batch = batch_display(ports, project, &source, is_cleaned);
+        let on_batch = batch_display(ports, project, &source, plan);
         let result = match server {
             LlamaServer::Job => {
                 translate_on_job_server(
@@ -253,7 +317,7 @@ impl Mode for TranslateMode<'_> {
             }
         };
         let unmatched_count =
-            write_translated_segments(project, &source, plan, result?, is_cleaned)?.unmatched_count;
+            write_translated_segments(project, &source, plan, result?)?.unmatched_count;
         ports.announce_project();
         Ok(Translation {
             phases: phases.finish(),
@@ -261,25 +325,20 @@ impl Mode for TranslateMode<'_> {
         })
     }
 
-    /// A cancelled translation leaves the Resident llama-server running, so its Model is freed as
-    /// after any other translation.
     async fn release_cancelled(&self) {
-        if let LlamaServer::Router { resident, keep, .. } = self.server {
-            resident.release_after(*keep).await;
-        }
+        self.server.release_cancelled().await;
     }
 }
 
-/// Writes the Segments translated into `plan.target`, cleaned of Simplified Chinese when
-/// `is_cleaned`: every translation, or those of the chosen Segments when translating them again.
+/// Writes the Segments translated into `plan.target`, cleaned of Simplified Chinese when `plan`
+/// asks for it: every translation, or those of the chosen Segments when translating them again.
 fn write_translated_segments(
     project: &CurrentProject,
     source: &TranslationSource,
     plan: &TranslationPlan,
     mut translated_segments: Vec<Segment>,
-    is_cleaned: bool,
 ) -> Result<Restoration, Failure> {
-    if is_cleaned {
+    if plan.is_simplified_cleaned() {
         clean_translations(&mut translated_segments);
     }
     match plan.scope.indexes() {
@@ -316,21 +375,25 @@ async fn translate_on_job_server(
     result
 }
 
-/// Shows the Segments translated so far on the Resource `source` was taken from, cleaned of
-/// Simplified Chinese when `is_cleaned`, and tells the webview, so each Batch appears as it finishes.
+/// Shows the Segments translated so far as `plan` asks on the Resource `source` was taken from,
+/// cleaned of Simplified Chinese when it asks for that, and tells the webview, so each Batch
+/// appears as it finishes.
 fn batch_display<'a>(
     progress: &'a impl Progress,
     project: &'a CurrentProject,
     source: &'a TranslationSource,
-    is_cleaned: bool,
+    plan: &'a TranslationPlan,
 ) -> impl Fn(&[Segment], Option<SegmentSpan>) + 'a {
+    let show = |segments: &[Segment]| {
+        project.show_translations(source, plan.target, plan.scope.indexes(), segments)
+    };
     move |translated_segments, pending_batch| {
-        if is_cleaned {
+        if plan.is_simplified_cleaned() {
             let mut cleaned_segments = translated_segments.to_vec();
             clean_translations(&mut cleaned_segments);
-            project.show_translations(source, &cleaned_segments);
+            show(&cleaned_segments);
         } else {
-            project.show_translations(source, translated_segments);
+            show(translated_segments);
         }
         project.mark_pending_batch(pending_batch);
         progress.announce_project();

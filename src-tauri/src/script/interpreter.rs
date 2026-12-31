@@ -421,6 +421,109 @@ mod tests {
         );
     }
 
+    /// A Macro of `body`, taking `c`, started on two Segments, `你好` and `世界`, translated into
+    /// Japanese alone.
+    fn macro_on_a_translation(
+        body: &str,
+    ) -> (
+        ScriptInterpreter,
+        Result<Option<MacroRequest>, ScriptFailure>,
+    ) {
+        let interpreter =
+            ScriptInterpreter::load(&format!("Tsuzuri.macro(:translate) {{ |c| {body} }}"))
+                .unwrap();
+        let request = interpreter.start_macro("translate", &translated_snapshot(&["J1", "J2"]));
+        (interpreter, request)
+    }
+
+    /// Two Segments, `你好` and `世界`, the first of them holding each of `translations`.
+    fn translated_snapshot(translations: &[&str]) -> Snapshot {
+        let mut segments = vec![
+            segment(0, 1000, "Speaker 1", "你好"),
+            segment(1000, 2000, "Speaker 1", "世界"),
+        ];
+        for (segment, translation) in segments.iter_mut().zip(translations) {
+            segment
+                .texts
+                .insert(Language::Japanese, translation.to_string());
+        }
+        Snapshot {
+            languages: vec![Language::TraditionalChinese, Language::Japanese],
+            ..snapshot(segments)
+        }
+    }
+
+    // @behavior SR-061
+    #[test]
+    fn answers_the_positions_a_translation_wrote() {
+        let (interpreter, request) =
+            macro_on_a_translation("raise c.translate(to: 'ja', segments: [1, 0, 1]).inspect");
+
+        let ending = interpreter.resume_macro(&MacroAnswer {
+            snapshot: translated_snapshot(&["J1"]),
+            refusal: None,
+        });
+
+        assert_eq!(
+            (request, ending),
+            (
+                Ok(Some(MacroRequest::Translate {
+                    to: Language::Japanese,
+                    segments: Some(vec![1, 0, 1])
+                })),
+                Err(ScriptFailure::Raised {
+                    message: "[0]".to_string()
+                })
+            )
+        );
+    }
+
+    fn raised_by(body: &str) -> String {
+        match macro_on_a_translation(body).1 {
+            Err(ScriptFailure::Raised { message }) => message,
+            other => panic!("raised nothing: {other:?}"),
+        }
+    }
+
+    // @behavior SR-062
+    #[test]
+    fn refuses_chosen_segments_of_a_language_without_a_translation() {
+        assert_eq!(
+            raised_by("c.translate(to: 'en', segments: [0])"),
+            "translate with segments needs a translation into en to write into"
+        );
+    }
+
+    #[test]
+    fn refuses_a_translation_that_cannot_be_asked_for() {
+        assert_eq!(
+            [
+                raised_by("c.translate(to: 'zh-TW')"),
+                raised_by("c.translate(to: 'ja', segments: [2])"),
+                raised_by("c.translate(to: 'ja', segments: 0)"),
+            ],
+            [
+                "translate needs a Language other than the original's",
+                "translate takes segments as positions in the Snapshot",
+                "translate takes segments as positions in the Snapshot"
+            ]
+        );
+    }
+
+    #[test]
+    fn asks_for_no_translation_of_no_segments() {
+        assert_eq!(
+            raised_by("raise c.translate(to: 'ja', segments: []).inspect"),
+            "[]"
+        );
+    }
+
+    #[test]
+    fn names_a_language_tsuzuri_does_not_translate_into() {
+        let message = raised_by("c.translate(to: 'fr')");
+        assert!(message.contains("`fr`"), "{message}");
+    }
+
     // @behavior SR-013
     #[test]
     fn names_the_error_a_script_raises() {

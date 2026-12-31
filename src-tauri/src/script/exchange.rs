@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::snapshot::{Snapshot, SnapshotSegment};
+use crate::language::Language;
 
 /// The line a Macro writes once its request is there.
 pub const REQUEST_LINE: &str = "request";
@@ -20,6 +21,12 @@ pub const ANSWER_LINE: &str = "answer";
 pub enum MacroRequest {
     /// Check `segments`, which an edit returned, and write them over the Resource.
     Edit { segments: Vec<SnapshotSegment> },
+    /// Translate into `to` as the Translate Mode does, every Segment, or only those at `segments`
+    /// again into the translation there is.
+    Translate {
+        to: Language,
+        segments: Option<Vec<usize>>,
+    },
     /// End the Macro with the refusal it was last answered, which its Script did not rescue. It
     /// waits for no answer.
     EndRefused,

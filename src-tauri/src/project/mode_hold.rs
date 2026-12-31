@@ -42,8 +42,12 @@ pub(super) struct ModeHold {
 pub(super) enum ModeProgress {
     /// The Segments transcribed so far, in place of the whole Transcript.
     Transcript(Vec<Segment>),
-    /// The translation of each Segment at its position, in place of the translation shown.
-    Translations(BTreeMap<usize, Option<String>>),
+    /// The translation into `language` of each Segment at its position, in place of the
+    /// translation shown.
+    Translations {
+        language: Language,
+        translations: BTreeMap<usize, Option<String>>,
+    },
 }
 
 impl ModeHold {
@@ -90,7 +94,7 @@ impl ModeHold {
     pub(super) fn shown_segments(&self, segments: &[Segment]) -> Vec<Segment> {
         match &self.progress {
             Some(ModeProgress::Transcript(progress_segments)) => progress_segments.clone(),
-            Some(ModeProgress::Translations(translations)) => {
+            Some(ModeProgress::Translations { translations, .. }) => {
                 let mut segments = segments.to_vec();
                 for (index, translation) in translations {
                     if let Some(segment) = segments.get_mut(*index) {
@@ -104,14 +108,12 @@ impl ModeHold {
     }
 
     /// The translation shown, given `translation` as the Current Resource shows it: none while a
-    /// transcription shows its progress, the one written while a translation does.
+    /// transcription shows its progress, the one written while a translation does, a Macro's included.
     pub(super) fn shown_translation(&self, translation: Option<Language>) -> Option<Language> {
-        match (&self.progress, &self.mode) {
-            (Some(ModeProgress::Transcript(_)), _) => None,
-            (Some(ModeProgress::Translations(_)), RunningMode::Translation { language, .. }) => {
-                Some(*language)
-            }
-            _ => translation,
+        match &self.progress {
+            Some(ModeProgress::Transcript(_)) => None,
+            Some(ModeProgress::Translations { language, .. }) => Some(*language),
+            None => translation,
         }
     }
 

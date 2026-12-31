@@ -147,6 +147,7 @@ impl Choices {
 }
 
 /// Finds each Component in order: the user's choice, Detection, then the Bundled Variant Auto-Selection takes.
+#[derive(Clone)]
 pub struct Resolver {
     /// Where the installer puts the Bundled Variants, one `<name>/<variant>/bin` each.
     pub bundled_dir: PathBuf,

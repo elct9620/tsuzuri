@@ -37,3 +37,10 @@ export function setSummaryWords(words: string): void {
   field.value = words;
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+/** What a language model can do, which is everything the options offer. */
+export const LANGUAGE_MODEL_CAPABILITIES = {
+  has_glossary: true,
+  has_rolling_summary: true,
+  has_self_review: true,
+};

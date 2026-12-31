@@ -19,7 +19,7 @@ fn returned_segment(start_ms: u64, end_ms: u64, texts: &[(Language, &str)]) -> S
 /// Writes `segments` as one edit of a Macro run on the Current Resource of `current`.
 fn write_edit(current: &CurrentProject, segments: &[SnapshotSegment]) -> Result<(), Failure> {
     let (target, _hold) = current.hold_for_macro(vec![]).unwrap();
-    current.write_macro_edit(&target, segments)
+    current.write_macro_edit(&target, segments).map(|_| ())
 }
 
 fn greeting_project_in(dir: &TempDir) -> CurrentProject {
@@ -211,4 +211,44 @@ fn reads_a_blank_original_as_an_empty_text() {
     write_edit(&current, &[snapshot]).unwrap();
 
     assert_eq!(times_and_texts(&current), owned(&[(0, 1_000, "")]));
+}
+
+// @behavior SR-066
+#[test]
+fn shows_the_translation_a_macro_asks_for_as_it_is_made() {
+    let dir = TempDir::new("sr-translate-shown");
+    let current = greeting_project_in(&dir);
+    let (target, _hold) = current.hold_for_macro(vec![]).unwrap();
+    let source = current
+        .macro_translation_source(&target, Language::Japanese, None)
+        .unwrap();
+    let shown = || {
+        let view = current.view().unwrap();
+        let translations: Vec<_> = view
+            .segments()
+            .iter()
+            .map(|segment| segment.translation.clone())
+            .collect();
+        (view.shown_translation, translations)
+    };
+    let before = shown();
+
+    let translated_segment = Segment {
+        translation: Some("こんにちは".to_string()),
+        ..source.transcript.segments[0].clone()
+    };
+    current.show_translations(&source, Language::Japanese, None, &[translated_segment]);
+    let during = shown();
+    current.end_progress();
+
+    assert_eq!(
+        (during, shown()),
+        (
+            (
+                Some(Language::Japanese),
+                vec![Some("こんにちは".to_string()), None]
+            ),
+            before
+        )
+    );
 }

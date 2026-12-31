@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,10 +26,40 @@ use crate::steps::{Steps, TRANSLATION_STEP};
 /// How long llama-server may take to load its Model before translation gives up.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(180);
 const HEALTH_POLL: Duration = Duration::from_millis(500);
-/// A Batch and its reference lines fit in a small context, which keeps the KV cache inside 4 GB of VRAM.
-pub(super) const CONTEXT_SIZE: &str = "4096";
-/// Subtitles need no reasoning, and a thinking Model spends most of each request on it.
-pub(super) const CHAT_TEMPLATE_KWARGS: &str = r#"{"enable_thinking":false}"#;
+/// What a translation Model is loaded with besides its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerOptions {
+    /// What the Model's chat template is given with every request, as JSON.
+    pub chat_template_kwargs: Option<&'static str>,
+}
+
+impl ServerOptions {
+    /// Each option by its long name: the argument llama-server takes with `--` before it, and the
+    /// key the Resident llama-server's preset takes.
+    fn entries(&self) -> Vec<(&'static str, &'static str)> {
+        let mut options = vec![
+            // A request fits in a small context, which keeps the KV cache inside 4 GB of VRAM.
+            ("ctx-size", "4096"),
+            // Requests go out one at a time, so the whole context serves one.
+            ("parallel", "1"),
+            // No prompt is asked again, and keeping those dropped from the context takes up to 8 GB of memory.
+            ("cache-ram", "0"),
+        ];
+        options.extend(
+            self.chat_template_kwargs
+                .map(|kwargs| ("chat-template-kwargs", kwargs)),
+        );
+        options
+    }
+}
+
+/// The Model llama-server serves for translation, and what it is loaded with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServedModel {
+    pub path: PathBuf,
+    pub options: ServerOptions,
+}
+
 /// The name every request asks for, which the Resident llama-server's preset gives the translation Model.
 pub(super) const MODEL_NAME: &str = "tsuzuri";
 
@@ -42,20 +72,34 @@ pub(super) fn base_url(port: u16) -> String {
 }
 
 /// How llama-server is started for one translation: the Model, on a local `port`, answering no one else.
-pub fn server_args(model: &Path, port: u16) -> Vec<String> {
-    vec![
+pub fn server_args(model: &ServedModel, port: u16) -> Vec<String> {
+    let mut args = vec![
         "-m".to_string(),
-        model.to_string_lossy().into_owned(),
+        model.path.to_string_lossy().into_owned(),
         "--host".to_string(),
         HOST.to_string(),
         "--port".to_string(),
         port.to_string(),
-        "-c".to_string(),
-        CONTEXT_SIZE.to_string(),
-        "--chat-template-kwargs".to_string(),
-        CHAT_TEMPLATE_KWARGS.to_string(),
         "--no-webui".to_string(),
-    ]
+    ];
+    for (name, value) in model.options.entries() {
+        args.extend([format!("--{name}"), value.to_string()]);
+    }
+    args
+}
+
+/// The preset of a Resident llama-server naming the translation Model, loaded as `server_args` loads it.
+pub(super) fn preset_text(model: &ServedModel) -> String {
+    let options: String = model
+        .options
+        .entries()
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}\n"))
+        .collect();
+    format!(
+        "version = 1\n\n[{MODEL_NAME}]\nmodel = {}\n{options}",
+        model.path.display()
+    )
 }
 
 /// A port the OS just handed out and released; llama-server binds it moments later.
@@ -285,6 +329,73 @@ impl TranslationModel {
         log::debug!("{}: llama-server answered: {content}", task.name);
         serde_json::from_str(&content)
             .map_err(|error| AnswerError::MalformedAnswer(error.to_string()))
+    }
+}
+
+/// llama-server's chat completions, asked with a body of the Model's own making: arguments of its
+/// chat template, which the OpenAI API has no place for.
+pub struct ChatCompletionClient {
+    client: reqwest::Client,
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletion {
+    choices: Vec<ChatCompletionChoice>,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionChoice {
+    message: ChatCompletionMessage,
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionMessage {
+    content: Option<String>,
+}
+
+impl ChatCompletionClient {
+    pub fn new(base_url: &str) -> ChatCompletionClient {
+        ChatCompletionClient {
+            client: reqwest::Client::new(),
+            url: format!("{base_url}/v1/chat/completions"),
+        }
+    }
+
+    /// The text the Model answered `request` with; one it was cut off in the middle of is malformed.
+    pub async fn answer(&self, mut request: serde_json::Value) -> Result<String, AnswerError> {
+        request["model"] = MODEL_NAME.into();
+        log::debug!("line_translation: asking llama-server: {request}");
+        let failed = |error: reqwest::Error| AnswerError::FailedRequest(error.into());
+        let response = self
+            .client
+            .post(&self.url)
+            .json(&request)
+            .send()
+            .await
+            .map_err(failed)?;
+        let status = response.status();
+        let body = response.text().await.map_err(failed)?;
+        if !status.is_success() {
+            return Err(AnswerError::FailedRequest(Failure::LlamaRequest {
+                detail: format!("{status}: {body}"),
+            }));
+        }
+        let completion: ChatCompletion = serde_json::from_str(&body)
+            .map_err(|error| AnswerError::MalformedAnswer(error.to_string()))?;
+        let choice =
+            completion.choices.into_iter().next().ok_or_else(|| {
+                AnswerError::MalformedAnswer("answered without a choice".to_string())
+            })?;
+        if choice.finish_reason.as_deref() == Some("length") {
+            return Err(AnswerError::MalformedAnswer(
+                "answered without coming to an end".to_string(),
+            ));
+        }
+        let text = choice.message.content.unwrap_or_default();
+        log::debug!("line_translation: llama-server answered: {text}");
+        Ok(text.trim().to_string())
     }
 }
 

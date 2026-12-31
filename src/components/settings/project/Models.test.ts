@@ -70,6 +70,7 @@ describe("Models", () => {
           ? [QWEN_PRESET]
           : [];
       if (command === "download_model") return QWEN_PRESET.source;
+      if (command === "pending_model_license") return null;
       if (command === "model_settings")
         return isModelSettingsReadable
           ? {

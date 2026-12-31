@@ -11,6 +11,7 @@ use crate::model_source::{parse_saved_source, ModelSource};
 pub mod commands;
 pub mod detection;
 pub mod hub;
+pub mod model_licenses;
 pub mod presets;
 pub mod settings;
 
@@ -147,6 +148,7 @@ impl Choices {
 }
 
 /// Finds each Component in order: the user's choice, Detection, then the Bundled Variant Auto-Selection takes.
+#[derive(Clone)]
 pub struct Resolver {
     /// Where the installer puts the Bundled Variants, one `<name>/<variant>/bin` each.
     pub bundled_dir: PathBuf,

@@ -8,7 +8,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::llama::{
-    base_url, free_port, wait_until_ready, ServerProcess, CHAT_TEMPLATE_KWARGS, CONTEXT_SIZE, HOST,
+    base_url, free_port, preset_text, wait_until_ready, ServedModel, ServerProcess, HOST,
     MODEL_NAME,
 };
 use crate::failure::Failure;
@@ -36,7 +36,7 @@ struct Router {
     process: ServerProcess,
     base_url: String,
     llama: PathBuf,
-    model: PathBuf,
+    model: ServedModel,
 }
 
 #[derive(Deserialize)]
@@ -63,7 +63,7 @@ impl ResidentLlama {
         &self,
         steps: &impl Steps,
         llama: &Path,
-        model: &Path,
+        model: &ServedModel,
         preset_dir: &Path,
         timeout: Duration,
     ) -> Result<(), Failure> {
@@ -78,7 +78,7 @@ impl ResidentLlama {
         &self,
         steps: &impl Steps,
         llama: &Path,
-        model: &Path,
+        model: &ServedModel,
         preset_dir: &Path,
         timeout: Duration,
     ) -> Result<String, Failure> {
@@ -148,14 +148,14 @@ impl ResidentLlama {
         router: &mut Option<Router>,
         steps: &impl Steps,
         llama: &Path,
-        model: &Path,
+        model: &ServedModel,
         preset_dir: &Path,
         timeout: Duration,
     ) -> Result<(), Failure> {
         let is_usable = router.as_ref().is_some_and(|running_router| {
             !running_router.process.has_exited()
                 && running_router.llama == llama
-                && running_router.model == model
+                && running_router.model == *model
         });
         if is_usable {
             return Ok(());
@@ -177,7 +177,7 @@ impl ResidentLlama {
             process,
             base_url,
             llama: llama.to_path_buf(),
-            model: model.to_path_buf(),
+            model: model.clone(),
         });
         Ok(())
     }
@@ -200,14 +200,6 @@ impl ResidentLlama {
             ..ResidentLlama::default()
         }
     }
-}
-
-/// The preset naming the translation Model, loaded with the context and chat template every translation uses.
-fn preset_text(model: &Path) -> String {
-    format!(
-        "version = 1\n\n[{MODEL_NAME}]\nmodel = {}\nc = {CONTEXT_SIZE}\nchat-template-kwargs = {CHAT_TEMPLATE_KWARGS}\n",
-        model.display()
-    )
 }
 
 /// How the router is started: from `preset`, on a local `port`, loading one Model at a time and only when asked.
@@ -308,6 +300,8 @@ mod tests {
 
     use tokio::sync::mpsc::{channel, Sender};
 
+    use super::super::llama::server_args;
+    use super::super::method::TranslationMethod;
     use super::*;
     use crate::steps::StepEvent;
     use crate::test_support::TempDir;
@@ -346,6 +340,10 @@ mod tests {
             Ok((events, started_args.len() as u32))
         }
 
+        fn write_line(&self, _pid: u32, _line: &str) -> Result<(), String> {
+            Ok(())
+        }
+
         fn stop(&self, pid: u32) {
             self.stopped_pids.lock().unwrap().push(pid);
         }
@@ -363,6 +361,10 @@ mod tests {
             _args: &[String],
         ) -> Result<(tokio::sync::mpsc::Receiver<StepEvent>, u32), String> {
             Err("no such file".to_string())
+        }
+
+        fn write_line(&self, _pid: u32, _line: &str) -> Result<(), String> {
+            Ok(())
         }
 
         fn stop(&self, _pid: u32) {}
@@ -390,8 +392,8 @@ mod tests {
             }
         }
 
-        fn model(&self) -> PathBuf {
-            self.dir.path().join("qwen3-4b.gguf")
+        fn model(&self) -> ServedModel {
+            TranslationMethod::LanguageModel.served_model(self.dir.path().join("qwen3-4b.gguf"))
         }
 
         async fn start(&self) -> Result<(), Failure> {
@@ -463,8 +465,33 @@ mod tests {
         assert!(flags.windows(2).any(|pair| pair == ["--models-max", "1"]));
         assert!(flags.contains(&"--no-models-autoload"));
         let text = std::fs::read_to_string(preset).unwrap();
-        assert!(text.contains(&format!("[tsuzuri]\nmodel = {}", fixture.model().display())));
+        assert!(text.contains(&format!(
+            "[tsuzuri]\nmodel = {}",
+            fixture.model().path.display()
+        )));
         assert!(!fixture.log().contains(&"load".to_string()));
+    }
+
+    // @behavior TL-107
+    #[test]
+    fn loads_the_model_with_the_same_options_either_way() {
+        let model = TranslationMethod::LanguageModel.served_model("qwen3-4b.gguf".into());
+
+        let args = server_args(&model, 8080).join(" ");
+        let preset = preset_text(&model);
+
+        for (argument, line) in [
+            ("--ctx-size 4096", "ctx-size = 4096\n"),
+            ("--parallel 1", "parallel = 1\n"),
+            ("--cache-ram 0", "cache-ram = 0\n"),
+            (
+                r#"--chat-template-kwargs {"enable_thinking":false}"#,
+                "chat-template-kwargs = {\"enable_thinking\":false}\n",
+            ),
+        ] {
+            assert!(args.contains(argument), "{args}");
+            assert!(preset.contains(line), "{preset}");
+        }
     }
 
     // @behavior TL-068

@@ -130,8 +130,22 @@ sudo dnf install ./Tsuzuri-<version>-1.x86_64.rpm   # Fedora
 |---|---|---|
 | 轉錄 | whisper.cpp GGML（`.bin`） | [Breeze-ASR-25](https://huggingface.co/tsuzuri-app/Breeze-ASR-25-ggml)（中文）、[Whisper large-v3-turbo 與 large-v3](https://huggingface.co/ggerganov/whisper.cpp) |
 | VAD（開啟時） | whisper.cpp GGML（`.bin`） | [Silero v6.2.0](https://huggingface.co/ggml-org/whisper-vad) |
-| 翻譯 | GGUF | [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) |
+| 翻譯 | GGUF | [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF)、[PLaMo 3 Translate 2B](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF) 與 [0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) |
 | 說話者辨識 | GGUF | [Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) |
+
+PLaMo 只會翻譯，所以用它時沒有自我檢查與滾動摘要。它的檔案較小，需要的記憶體也較少。
+
+### PLaMo 授權
+
+Built with PLaMo。PLaMo 模型採用 [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en)，第一次下載前 Tsuzuri 會顯示條款並請你同意。
+
+| 用途 | 條款的要求 |
+|---|---|
+| 個人或學術 | 不必登記 |
+| 工作、營利或公司內部 | [先登記](https://forms.gle/mTL8tBLrMYXKNZD56)，年營收不超過 10 億日圓 |
+| 公開譯文 | 不必標示，書籍、論文這類長篇除外 |
+
+以條款全文為準，這張表只是摘要。
 
 ### 模型來源
 
@@ -152,9 +166,11 @@ Hugging Face 快取和其他 Hugging Face 工具共用，已經在裡面的檔�
 | 範例 | 加上 |
 |---|---|
 | [`merge_runs.rb`](examples/scripts/merge_runs.rb) | 合併說話者連續段落的巨集 |
+| [`translate_sentences.rb`](examples/scripts/translate_sentences.rb) | 把切開的句子接回再翻譯的巨集 |
 | [`tsv_numbered.rb`](examples/scripts/tsv_numbered.rb) | 依說話者編號的 TSV 匯出 |
+| [`transcript.rb`](examples/scripts/transcript.rb) | 依說話者分輪的逐字稿匯出 |
 
-腳本讀到字幕的複本，回傳新的段落或文字，由 Tsuzuri 檢查後寫入，算一步復原。腳本碰不到檔案與網路。腳本 API 見 [docs/design.md](docs/design.md) 第 14 章。
+腳本讀到字幕的複本，回傳新的段落或文字，由 Tsuzuri 檢查後寫入，每次編輯算一步復原。巨集也能呼叫翻譯。腳本碰不到檔案與網路。腳本 API 見 [docs/design.md](docs/design.md) 第 14 章。
 
 ## 參與開發
 
@@ -171,4 +187,4 @@ Tsuzuri 免費且開放原始碼，贊助讓開發能持續下去。
 
 ## 授權
 
-Tsuzuri 以 [Apache License 2.0](LICENSE) 授權。內建引擎與隨附一切的授權，收錄在設定 →「關於」的授權頁。
+Tsuzuri 以 [Apache License 2.0](LICENSE) 授權。內建引擎與隨附一切的授權，收錄在設定 →「關於」的授權頁。模型各有自己的條款，PLaMo 的見 [PLaMo 授權](#plamo-授權)。

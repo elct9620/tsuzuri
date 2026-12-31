@@ -13,6 +13,17 @@ export const commands = {
 	modelSettings: () => __TAURI_INVOKE<ModelSettingsView>("model_settings"),
 	chooseModel: (slot: ModelSlot, source: ModelSource) => __TAURI_INVOKE<ModelSettingsView>("choose_model", { slot, source }),
 	presetModels: (slot: ModelSlot) => __TAURI_INVOKE<PresetModel[]>("preset_models", { slot }),
+	pendingModelLicense: (repo: string) => __TAURI_INVOKE<{
+	/**  Names the licence and its revision, so a revised one is asked about again. */
+	id: string,
+	name: string,
+	/**  What the licence has a product offering the Model say. */
+	attribution: string,
+	english_text: string,
+	japanese_text: string,
+} | null>("pending_model_license", { repo }),
+	acceptModelLicense: (id: string) => __TAURI_INVOKE<null>("accept_model_license", { id }),
+	openLicenseRegistration: (id: string) => __TAURI_INVOKE<null>("open_license_registration", { id }),
 	downloadModel: (repo: string, file: string, revision: string | null) => __TAURI_INVOKE<ModelSource>("download_model", { repo, file, revision }),
 	repositoryFiles: (repo: string, slot: ModelSlot) => __TAURI_INVOKE<RepositoryFile[]>("repository_files", { repo, slot }),
 	cancelModelDownload: (repo: string, file: string) => __TAURI_INVOKE<void>("cancel_model_download", { repo, file }),
@@ -129,6 +140,8 @@ export const commands = {
 	/**  Saves the settings, stopping the Resident llama-server when it is turned off and starting it when turned on. */
 	saveTranslationSettings: (settings: TranslationSettings) => __TAURI_INVOKE<TranslationSettings>("save_translation_settings", { settings }),
 	translate: (target: Language, options: TranslationOptions) => __TAURI_INVOKE<Translation>("translate", { target, options }),
+	/**  What the Model the Project translates with can do, the Project Model when there is one. */
+	translationCapabilities: () => __TAURI_INVOKE<TranslationCapabilities>("translation_capabilities"),
 	translationSettings: () => __TAURI_INVOKE<TranslationSettings>("translation_settings"),
 	saveTranslationGlossary: (rows: GlossaryRow[]) => __TAURI_INVOKE<null>("save_translation_glossary", { rows }),
 	translationGlossaryTable: () => __TAURI_INVOKE<GlossaryTable>("translation_glossary_table"),
@@ -437,6 +450,20 @@ export type LogDirectory = {
 
 /**  How much of a Model being downloaded has arrived. */
 export type ModelDownloadProgress = DownloadProgress;
+
+/**
+ *  A licence whose terms reach whoever runs the Model, so handing them the Model takes handing
+ *  them its text and having them accept it.
+ */
+export type ModelLicense = {
+	/**  Names the licence and its revision, so a revised one is asked about again. */
+	id: string,
+	name: string,
+	/**  What the licence has a product offering the Model say. */
+	attribution: string,
+	english_text: string,
+	japanese_text: string,
+};
 
 export type ModelSettingsView = {
 	transcription: SlotView,
@@ -886,6 +913,13 @@ export type Translation = {
 	 *  times in what was written.
 	 */
 	unmatched_count: number,
+};
+
+/**  What a translation can be asked for besides the translation itself. */
+export type TranslationCapabilities = {
+	has_glossary: boolean,
+	has_rolling_summary: boolean,
+	has_self_review: boolean,
 };
 
 /**

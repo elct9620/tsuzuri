@@ -4,6 +4,7 @@ use crate::test_support::mode_app;
 
 use tauri::Manager;
 
+use super::language_model::translate_segments;
 use super::*;
 use crate::model_source::ModelSource;
 use crate::processes::{AppPorts, Processes};
@@ -18,24 +19,37 @@ use fake_llama::{
     Replies,
 };
 
-/// Detects, then translates, as a job does once llama-server is ready.
+/// Translates as a job does once llama-server is ready.
 async fn detect_and_translate(llama: &FakeLlama, job: &TranslationJob<'_>) -> Vec<Segment> {
+    translate_and_collect(llama, job).await.0
+}
+
+/// Translates as a job does once llama-server is ready, answering the Segments and the Phases
+/// gone through.
+pub async fn translate_and_collect(
+    llama: &FakeLlama,
+    job: &TranslationJob<'_>,
+) -> (Vec<Segment>, Vec<Phase>) {
     let app = mode_app();
-    translate_once_ready(
+    let mut phases = Phases::start("translate", Phase::Loading);
+    let segments = translate_once_ready(
         app.handle(),
         llama.base_url(),
         Duration::from_secs(5),
         || false,
         job,
-        &mut Phases::start("translate", Phase::Loading),
+        &mut phases,
         |_, _| {},
     )
     .await
-    .unwrap()
+    .unwrap();
+    let phases = phases.finish().iter().map(|timing| timing.phase).collect();
+    (segments, phases)
 }
 
 fn job(segments: &[Segment]) -> TranslationJob<'_> {
     TranslationJob {
+        method: &TranslationMethod::LanguageModel,
         segments,
         languages: japanese_pair(),
         settings: TranslationSettings::default(),
@@ -979,7 +993,12 @@ async fn shows_each_batch_as_it_is_translated() {
         || false,
         &job_in_batches_of_two(&source.transcript.segments),
         &mut Phases::start("translate", Phase::Loading),
-        batch_display(app.handle(), &current, &source, false),
+        batch_display(
+            app.handle(),
+            &current,
+            &source,
+            &plan_for(Language::Japanese),
+        ),
     )
     .await
     .unwrap();
@@ -1015,7 +1034,12 @@ async fn names_the_batch_being_translated() {
         || false,
         &job_in_batches_of_two(&source.transcript.segments),
         &mut Phases::start("translate", Phase::Loading),
-        batch_display(app.handle(), &current, &source, false),
+        batch_display(
+            app.handle(),
+            &current,
+            &source,
+            &plan_for(Language::Japanese),
+        ),
     )
     .await
     .unwrap();
@@ -1274,6 +1298,7 @@ async fn drops_the_translations_shown_when_cancelled() {
     };
 
     let job = job_in_batches_of_two(&source.transcript.segments);
+    let plan = plan_for(Language::Japanese);
     let mut phases = Phases::start("translate", Phase::Loading);
     let (result, ()) = tokio::join!(
         run.run_until_cancelled(translate_once_ready(
@@ -1283,7 +1308,7 @@ async fn drops_the_translations_shown_when_cancelled() {
             || false,
             &job,
             &mut phases,
-            batch_display(app.handle(), &current, &source, false),
+            batch_display(app.handle(), &current, &source, &plan,),
         )),
         cancel_once_shown
     );
@@ -1424,9 +1449,14 @@ async fn translation_file_into_traditional_chinese(name: &str, is_cleaned: bool)
     write_translated_segments(
         &project,
         &source,
-        &plan_for(Language::TraditionalChinese),
+        &TranslationPlan {
+            options: TranslationOptions {
+                is_simplified_cleaned: is_cleaned,
+                ..TranslationOptions::default()
+            },
+            ..plan_for(Language::TraditionalChinese)
+        },
         translated_segments,
-        is_cleaned,
     )
     .unwrap();
     std::fs::read_to_string(dir.path().join("lecture.zh-TW.srt")).unwrap()
@@ -1478,7 +1508,12 @@ fn shows_a_batch_into_traditional_chinese_cleaned() {
     let mut translated_segment = segment(0, 1_000, "こんにちは");
     translated_segment.translation = Some("你们好".to_string());
 
-    batch_display(app.handle(), &current, &source, true)(&[translated_segment], None);
+    let plan = TranslationPlan {
+        options: TranslationOptions::starting_with(&TranslationSettings::default()),
+        ..plan_for(Language::TraditionalChinese)
+    };
+
+    batch_display(app.handle(), &current, &source, &plan)(&[translated_segment], None);
 
     assert_eq!(
         current.view().unwrap().segments()[0].translation.as_deref(),

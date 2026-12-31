@@ -6,6 +6,7 @@ The Translate Mode: the Project's Transcript - from a transcription or an opened
 
 - `src-tauri/src/translation.rs`
 - `src-tauri/src/translation/*.rs`
+- `src-tauri/src/translation/dedicated/tests.rs`
 - `src-tauri/src/project/glossary.rs`
 - `src/components/ResourceBar.test.ts`
 - `src/components/TranslationDialog.test.ts`
@@ -853,3 +854,167 @@ A model may capitalise a name to start a sentence or for emphasis, which still u
 | Given | a ready llama-server that translates `蝙蝠俠` as `BATMAN` and a Translation Glossary giving `Batman` |
 | When | a Transcript is translated |
 | Then | the line is not asked for again |
+
+## `TL-107` Loading the Model for one request at a time
+
+Requests go out one after another, each with its own lines, so a second slot and a cache of earlier prompts would only take memory from the Model.
+
+| Step | Statement |
+| --- | --- |
+| Given | a chosen translation Model |
+| When | llama-server is started for one translation, or as the Resident llama-server |
+| Then | either way the Model is loaded with one slot, a context of 4096 tokens and no prompt cache in memory |
+
+## `TL-108` Recognising a translation-dedicated Model from its file
+
+The user is never asked which kind of Model they chose; the file says it, whatever it is called.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Model file whose GGUF metadata gives the architecture `plamo3` and the name `PLaMo-3-Translate-2b` |
+| When | it is about to be loaded |
+| Then | it is asked as a translation-dedicated Model |
+
+## `TL-109` Asking every other Model as a language model
+
+PLaMo's language models share the architecture of its translation Models, and llama-server is what tells the user a file is damaged.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Model file of a PLaMo language model, of Qwen3, or one whose metadata cannot be read |
+| When | it is about to be loaded |
+| Then | it is asked as a language model |
+
+## `TL-110` Loading a translation-dedicated Model without what only a language model takes
+
+| Step | Statement |
+| --- | --- |
+| Given | PLaMo Translate as the translation Model |
+| When | llama-server is started |
+| Then | it gets the options every Model is loaded with and no arguments for its chat template |
+
+## `TL-111` Asking a translation-dedicated Model for each Segment with the two on either side
+
+A sentence cut across Segments reads whole with the lines around it; translations still match their Segments one to one.
+
+| Step | Statement |
+| --- | --- |
+| Given | six Segments, the fourth blank |
+| When | they are translated by a translation-dedicated Model |
+| Then | each but the blank one is asked for alone, with the source text of up to two Segments before and two after it as context, in order, and the blank one stays blank |
+
+## `TL-112` Asking a translation-dedicated Model for nothing but translations
+
+It answers any text with a translation, so a question about the text would come back translated.
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation asked to keep a Rolling Summary and review itself, by a translation-dedicated Model |
+| When | it runs |
+| Then | it goes from loading to translating, with no request for Split Sentences, a summary or a review |
+
+## `TL-113` Asking again without the lines after when a check fails
+
+The same request gets the same answer, so the second one has less context; the lines before stay, since a line sent alone may be translated as a title.
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation-dedicated Model whose first answer for a line keeps Chinese in its English |
+| When | the line is translated |
+| Then | it is asked for once more with only the text before it as context, and that answer is kept |
+
+## `TL-114` Settling a line a translation-dedicated Model cannot get right
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation-dedicated Model whose second answer for a line fails its checks too |
+| When | the line is translated |
+| Then | it keeps its first imperfect translation, or its original text when no answer was usable |
+
+## `TL-115` Taking an answer cut off for a failed one
+
+A Model that starts repeating itself runs until it reaches the limit.
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation-dedicated Model that reaches its limit before its answer ends |
+| When | the line is translated |
+| Then | the answer is not kept |
+
+## `TL-116` Keeping a translation in brackets of a line in brackets
+
+A sound is written in brackets in both Languages, which is no sign of a placeholder.
+
+| Step | Statement |
+| --- | --- |
+| Given | a line `（笑）` a translation-dedicated Model translates as `(laughs)`, and a line `大家好` it translates as `(none)` |
+| When | they are translated |
+| Then | `(laughs)` is kept and `(none)` is not |
+
+## `TL-117` Giving PLaMo the Languages and the terms a line uses
+
+| Step | Statement |
+| --- | --- |
+| Given | a Translation Glossary with `蝙蝠俠` and `羅賓`, and a line using only `蝙蝠俠` |
+| When | the line is translated from `zh-TW` into `en` by PLaMo Translate |
+| Then | its request names `zh-hant` and `en` and carries `蝙蝠俠` as the glossary of its chat template |
+
+## `TL-118` Breaking up what PLaMo would read as a special token
+
+Its chat template refuses the request otherwise, which would end the translation at that line.
+
+| Step | Statement |
+| --- | --- |
+| Given | Segments holding a token such as `<\|plamo:tag\|>` |
+| When | they are translated by PLaMo Translate |
+| Then | the token is sent broken up, in the line and in its context |
+
+## `TL-119` Translating chosen Segments again with a translation-dedicated Model
+
+| Step | Statement |
+| --- | --- |
+| Given | four translated Segments |
+| When | the second and the fourth are translated again by a translation-dedicated Model |
+| Then | only those two are asked for, each with the Segments around it as context, and the others keep their translations |
+
+## `TL-120` Keeping Speaker Labels out of a translation-dedicated Model's requests
+
+| Step | Statement |
+| --- | --- |
+| Given | Segments `小明: 大家好` and `小華: 你好` |
+| When | they are translated with Speaker Labels kept by a translation-dedicated Model |
+| Then | the dialogue alone is sent, as the line and as context, and each translation gets its label back |
+
+## `TL-121` Stopping when llama-server refuses a line
+
+| Step | Statement |
+| --- | --- |
+| Given | a llama-server that answers a line with an error |
+| When | a translation-dedicated Model translates |
+| Then | the translation fails with what llama-server answered |
+
+## `TL-122` Answering what the translation Model can do
+
+The options follow what the Model can do, so a family added later needs no change to the dialog.
+
+| Step | Statement |
+| --- | --- |
+| Given | no translation Model, or PLaMo Translate as the Project Model |
+| When | the capabilities are asked for |
+| Then | without a Model everything a language model can do is offered, and with PLaMo Translate only the Translation Glossary is |
+
+## `TL-123` Turning off what the Model cannot do and saying why
+
+| Step | Statement |
+| --- | --- |
+| Given | the translate dialog, with Self-Review and the Rolling Summary checked before a translation-dedicated Model was chosen |
+| When | it is opened again and the translation is started |
+| Then | both are unchecked and disabled, each beside the reason, and the translation is asked for with neither |
+
+## `TL-124` Leaving out the search for Split Sentences once a translation passed it over
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation by a translation-dedicated Model |
+| When | it goes from loading the Model to translating |
+| Then | the list of Phases no longer names the search for Split Sentences |

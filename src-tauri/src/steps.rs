@@ -39,6 +39,9 @@ pub enum StepEvent {
 
 pub trait Steps {
     fn start(&self, program: &Path, args: &[String]) -> Result<(Receiver<StepEvent>, u32), String>;
+    /// Writes `line` to the input of a Component these Steps started, for one that waits to be told
+    /// something while it runs.
+    fn write_line(&self, pid: u32, line: &str) -> Result<(), String>;
     fn stop(&self, pid: u32);
     /// Stops every Component these Steps started that still runs, and none started elsewhere.
     fn stop_started(&self);
@@ -76,30 +79,85 @@ pub async fn run_step(
     mut on_stderr_line: impl FnMut(&str),
     mut on_stdout_line: impl FnMut(&str),
 ) -> Result<(), Failure> {
-    let step_failure = |detail: String| Failure::StepFailed {
-        step: step.to_string(),
-        detail,
-    };
-    let (mut events, _) = steps.start(program, args).map_err(step_failure)?;
-    let mut stderr_tail: VecDeque<String> = VecDeque::with_capacity(STDERR_TAIL_LINES + 1);
-    while let Some(event) = events.recv().await {
-        match event {
-            StepEvent::Stderr(line) => {
-                on_stderr_line(&line);
-                stderr_tail.push_back(line);
-                if stderr_tail.len() > STDERR_TAIL_LINES {
-                    stderr_tail.pop_front();
+    let mut running_step = RunningStep::start(steps, step, program, args)?;
+    while let Some(line) = running_step.next_stdout_line(&mut on_stderr_line).await? {
+        on_stdout_line(&line);
+    }
+    Ok(())
+}
+
+/// One Step while it runs, read line by line and told things as it asks for them.
+pub struct RunningStep<'a, S> {
+    steps: &'a S,
+    step: &'a str,
+    events: Receiver<StepEvent>,
+    pid: u32,
+    stderr_tail: VecDeque<String>,
+}
+
+impl<'a, S: Steps> RunningStep<'a, S> {
+    pub fn start(
+        steps: &'a S,
+        step: &'a str,
+        program: &Path,
+        args: &[String],
+    ) -> Result<RunningStep<'a, S>, Failure> {
+        let (events, pid) = steps
+            .start(program, args)
+            .map_err(|detail| step_failure(step, detail))?;
+        Ok(RunningStep {
+            steps,
+            step,
+            events,
+            pid,
+            stderr_tail: VecDeque::with_capacity(STDERR_TAIL_LINES + 1),
+        })
+    }
+
+    /// The next line it writes to stdout, none once it has ended, handing `on_stderr_line` each
+    /// line it writes to stderr before that. A Step that exits non-zero fails with the last lines
+    /// it wrote to stderr.
+    pub async fn next_stdout_line(
+        &mut self,
+        mut on_stderr_line: impl FnMut(&str),
+    ) -> Result<Option<String>, Failure> {
+        while let Some(event) = self.events.recv().await {
+            match event {
+                StepEvent::Stderr(line) => {
+                    on_stderr_line(&line);
+                    self.stderr_tail.push_back(line);
+                    if self.stderr_tail.len() > STDERR_TAIL_LINES {
+                        self.stderr_tail.pop_front();
+                    }
+                }
+                StepEvent::Stdout(line) => return Ok(Some(line)),
+                StepEvent::Error(error) => return Err(step_failure(self.step, error)),
+                StepEvent::Exit(Some(0)) => return Ok(None),
+                StepEvent::Exit(_) => {
+                    let tail = Vec::from(std::mem::take(&mut self.stderr_tail)).join("\n");
+                    return Err(step_failure(self.step, tail));
                 }
             }
-            StepEvent::Stdout(line) => on_stdout_line(&line),
-            StepEvent::Error(error) => return Err(step_failure(error)),
-            StepEvent::Exit(Some(0)) => return Ok(()),
-            StepEvent::Exit(_) => return Err(step_failure(Vec::from(stderr_tail).join("\n"))),
         }
+        Err(step_failure(
+            self.step,
+            "the process ended without an exit status".to_string(),
+        ))
     }
-    Err(step_failure(
-        "the process ended without an exit status".to_string(),
-    ))
+
+    /// Writes `line` to its input.
+    pub fn write_line(&self, line: &str) -> Result<(), Failure> {
+        self.steps
+            .write_line(self.pid, line)
+            .map_err(|detail| step_failure(self.step, detail))
+    }
+}
+
+fn step_failure(step: &str, detail: String) -> Failure {
+    Failure::StepFailed {
+        step: step.to_string(),
+        detail,
+    }
 }
 
 /// Lets one Mode run at a time: another waits its turn rather than unloading or stopping the

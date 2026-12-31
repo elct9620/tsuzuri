@@ -10,9 +10,9 @@
     }
   },
   "llama": {
-    "version": "b11149",
-    "source": "https://github.com/ggml-org/llama.cpp/archive/refs/tags/b11149.tar.gz",
-    "sha256": "4bdedbd86fc4287eaea1e8473ff3a4870fd3bec2f3517d405f8c12cf74143345",
+    "version": "b13837",
+    "source": "https://github.com/ggml-org/llama.cpp/archive/refs/tags/b13837.tar.gz",
+    "sha256": "9ba39830974ea8704fcd65bd973b7e0aeaf26b05ee5c07aafd3d4145ff1f2cc4",
     "variants": {
       "macos": ["metal"],
       "linux": ["vulkan", "openblas", "cpu"],

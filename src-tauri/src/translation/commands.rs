@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 
 use super::llama::READY_TIMEOUT;
+use super::method::{TranslationCapabilities, TranslationMethod};
 use super::{
-    llama_server, ResidentLlama, TranslateMode, Translation, TranslationOptions, TranslationPlan,
-    TranslationScope, TranslationSettings,
+    ResidentLlama, TranslateMode, Translation, TranslationOptions, TranslationPlan,
+    TranslationScope, TranslationSettings, TranslationTools,
 };
 use crate::failure::Failure;
 use crate::json_settings;
@@ -31,12 +32,10 @@ pub async fn translate(
 pub async fn retranslate(
     app: AppHandle,
     current: State<'_, CurrentProject>,
-    mut indexes: Vec<usize>,
+    indexes: Vec<usize>,
     options: TranslationOptions,
 ) -> Result<Translation, Failure> {
     let target = current.shown_translation()?;
-    indexes.sort_unstable();
-    indexes.dedup();
     run_translation(
         &app,
         target,
@@ -44,7 +43,7 @@ pub async fn retranslate(
             summary_word_limit: None,
             ..options
         },
-        TranslationScope::Segments(indexes),
+        TranslationScope::of_segments(indexes),
     )
     .await
 }
@@ -60,26 +59,39 @@ async fn run_translation(
     let mode_lock = app.state::<ModeLock>();
     let processes = app.state::<Processes>().inner().clone();
     let (run, phases) = begin_mode(app, &mode_lock, &processes, TranslateMode::NAME).await;
+    let resident = app.state::<ResidentLlama>();
+    let tools = translation_tools(app, &resident)?;
     let [llama] =
-        toolchain::find_ready_executables(settings::resolver(app)?, [toolchain::LLAMA]).await?;
-    let model_settings = settings::load_settings(app)?;
+        toolchain::find_ready_executables(tools.resolver.clone(), [toolchain::LLAMA]).await?;
     let plan = TranslationPlan {
         target,
         options,
-        settings: TranslationSettings::load(&json_settings::settings_dir(app)?)?,
+        settings: tools.settings,
         scope,
     };
-    let preset_dir = preset_dir(app)?;
-    let resident = app.state::<ResidentLlama>();
-    let server = llama_server(&plan.settings, &resident, &preset_dir);
     let mode = TranslateMode {
         llama: &llama,
-        model_settings: &model_settings,
+        model_settings: &tools.model_settings,
         plan: &plan,
-        server: &server,
-        ready_timeout: READY_TIMEOUT,
+        server: &tools.server(),
+        ready_timeout: tools.ready_timeout,
     };
     run_mode(&mode, &run, app.state::<CurrentProject>().inner(), phases).await
+}
+
+/// What the settings saved now translate with, on `resident` unless it is turned off.
+pub fn translation_tools<'a>(
+    app: &AppHandle,
+    resident: &'a ResidentLlama,
+) -> Result<TranslationTools<'a>, Failure> {
+    Ok(TranslationTools {
+        resolver: settings::resolver(app)?,
+        model_settings: settings::load_settings(app)?,
+        settings: TranslationSettings::load(&json_settings::settings_dir(app)?)?,
+        preset_dir: preset_dir(app)?,
+        resident,
+        ready_timeout: READY_TIMEOUT,
+    })
 }
 
 #[tauri::command]
@@ -88,6 +100,21 @@ pub fn translation_settings(app: AppHandle) -> Result<TranslationSettings, Failu
     Ok(TranslationSettings::load(&json_settings::settings_dir(
         &app,
     )?)?)
+}
+
+/// What the Model the Project translates with can do, the Project Model when there is one.
+#[tauri::command]
+#[specta::specta]
+pub fn translation_capabilities(
+    app: AppHandle,
+    current: State<'_, CurrentProject>,
+) -> Result<TranslationCapabilities, Failure> {
+    let project_model = current
+        .view()
+        .and_then(|view| view.options().models.translation.clone());
+    let model_settings =
+        settings::load_settings(&app)?.with_project_model(ModelSlot::Translation, project_model);
+    Ok(TranslationMethod::from_model_settings(&model_settings).capabilities())
 }
 
 /// Saves the settings, stopping the Resident llama-server when it is turned off and starting it when turned on.
@@ -121,7 +148,8 @@ pub fn start_resident_llama(app: &AppHandle) {
                 toolchain::find_ready_executables(settings::resolver(&app)?, [toolchain::LLAMA])
                     .await?;
             let model_settings = settings::load_settings(&app)?;
-            let model = model_settings.ready_path(ModelSlot::Translation)?;
+            let model_path = model_settings.ready_path(ModelSlot::Translation)?;
+            let model = TranslationMethod::from_model_file(&model_path).served_model(model_path);
             let processes = app.state::<Processes>().inner().clone();
             app.state::<ResidentLlama>()
                 .start(

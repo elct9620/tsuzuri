@@ -3,6 +3,7 @@ use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
+use super::model_licenses::AcceptedLicenses;
 use super::{detection, hub, Choices, ModelSettings, Resolver};
 use crate::failure::Failure;
 use crate::json_settings::{self, settings_dir};
@@ -10,6 +11,7 @@ use crate::json_settings::{self, settings_dir};
 const BUNDLED_DIR: &str = "components";
 const CHOICES_FILE: &str = "components.json";
 const SETTINGS_FILE: &str = "models.json";
+const ACCEPTED_LICENSES_FILE: &str = "accepted-licenses.json";
 
 impl Choices {
     /// Choices never saved load as none, so a first launch relies on Detection and the Bundled Variants.
@@ -30,6 +32,17 @@ impl ModelSettings {
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
         json_settings::save(dir, SETTINGS_FILE, self)
+    }
+}
+
+impl AcceptedLicenses {
+    /// Licences never saved load as none, so a first launch has accepted nothing.
+    pub fn load(dir: &Path) -> io::Result<AcceptedLicenses> {
+        json_settings::settings_at(&dir.join(ACCEPTED_LICENSES_FILE))
+    }
+
+    pub fn save(&self, dir: &Path) -> io::Result<()> {
+        json_settings::save(dir, ACCEPTED_LICENSES_FILE, self)
     }
 }
 

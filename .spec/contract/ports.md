@@ -86,6 +86,20 @@ pub trait Steps {
 }
 ```
 
+## `Steps::write_line`
+
+Write `line` to the input of a Component started by `Steps::start`, for one that waits to be told something while it runs. The Components that answer it log what they write, so neither side sends subtitle text this way.
+
+| Attribute | Value |
+| --- | --- |
+| internal | yes |
+
+```rust
+pub trait Steps {
+    fn write_line(&self, pid: u32, line: &str) -> Result<(), String>;
+}
+```
+
 ## `Steps::stop`
 
 Stop a Component started by `Steps::start` that is still running.

@@ -160,7 +160,8 @@ impl FakeHttp {
             for stream in listener.incoming().flatten() {
                 let mut reader = BufReader::new(&stream);
                 let mut request_line = String::new();
-                if reader.read_line(&mut request_line).is_err() {
+                // A caller cancelled while it connects leaves without sending a whole request.
+                if !matches!(reader.read_line(&mut request_line), Ok(1..)) {
                     continue;
                 }
                 let mut request_parts = request_line.split_whitespace();
@@ -182,7 +183,9 @@ impl FakeHttp {
                     .and_then(|(_, value)| value.parse().ok())
                     .unwrap_or(0usize);
                 let mut body = vec![0; length];
-                let _ = reader.read_exact(&mut body);
+                if reader.read_exact(&mut body).is_err() {
+                    continue;
+                }
                 let is_head = method == "HEAD";
                 let response = handler(&Request { method, path, body });
                 let extra_headers: String = response

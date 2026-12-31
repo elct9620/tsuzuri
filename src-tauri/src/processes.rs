@@ -74,6 +74,18 @@ impl Processes {
         Ok((received, pid))
     }
 
+    /// Writes `line` to the input of the running process `pid`.
+    pub fn write_line(&self, pid: u32, line: &str) -> Result<(), String> {
+        let mut running_processes = self.running_processes.lock().unwrap();
+        let process = running_processes
+            .get_mut(&pid)
+            .ok_or_else(|| "the process has ended".to_string())?;
+        process
+            .child
+            .write(format!("{line}\n").as_bytes())
+            .map_err(|error| error.to_string())
+    }
+
     pub fn kill(&self, pid: u32) {
         let process = self.running_processes.lock().unwrap().remove(&pid);
         if let Some(process) = process {
@@ -199,6 +211,10 @@ impl<R: Runtime> Steps for AppPorts<'_, R> {
         Ok((events, pid))
     }
 
+    fn write_line(&self, pid: u32, line: &str) -> Result<(), String> {
+        self.processes.write_line(pid, line)
+    }
+
     fn stop(&self, pid: u32) {
         self.processes.kill(pid);
     }
@@ -299,7 +315,7 @@ mod tests {
 
     use super::*;
     use crate::failure::Failure;
-    use crate::steps::{ModeLock, ModeRun};
+    use crate::steps::{ModeLock, ModeRun, RunningStep};
     use crate::test_support::{captured_logs, TempDir};
 
     fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
@@ -417,6 +433,22 @@ mod tests {
         reap_strays(&record);
 
         assert!(is_running(own_pid));
+    }
+
+    // @behavior PR-013
+    #[tokio::test]
+    async fn writes_a_line_to_a_running_component() {
+        let dir = TempDir::new("pr-write-line");
+        let app = mock_app();
+        let processes = Processes::new(dir.path().join("processes.json"));
+        let ports = AppPorts::new(app.handle(), &processes);
+        let mut cat = RunningStep::start(&ports, "echo", Path::new("/bin/cat"), &[]).unwrap();
+
+        cat.write_line("answer").unwrap();
+        let line = cat.next_stdout_line(|_| {}).await;
+        processes.kill_all();
+
+        assert_eq!(line, Ok(Some("answer".to_string())));
     }
 
     // @behavior PR-005

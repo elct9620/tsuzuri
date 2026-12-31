@@ -30,6 +30,30 @@ The Preset Models of `slot`, each with its Model Slot, name, quantization, Model
 pub fn preset_models(slot: ModelSlot) -> Vec<PresetModel> {}
 ```
 
+## `pending_model_license`
+
+The licence the user has yet to accept on this computer before a Model of the Hugging Face Repository `repo` is downloaded - its id naming the revision, its name, the attribution it asks for and its text in English and Japanese - or none when its Models need none or it was accepted.
+
+```rust
+pub fn pending_model_license(app: AppHandle, repo: String) -> Result<Option<ModelLicense>, Failure> {}
+```
+
+## `accept_model_license`
+
+Remember that the user accepted the licence `id`, for every Model under it.
+
+```rust
+pub fn accept_model_license(app: AppHandle, id: String) -> Result<(), Failure> {}
+```
+
+## `open_license_registration`
+
+Open the page where commercial use under the licence `id` is registered in the system's browser. The page is kept with the licence on the Rust side, like the sponsorship page, so the webview cannot have any other address opened.
+
+```rust
+pub fn open_license_registration(id: String) -> Result<(), Failure> {}
+```
+
 ## `download_model`
 
 Download `file` of the Hugging Face Repository `repo` (`owner/name`) at `revision`, the main branch when none, into the Hugging Face Cache, emitting `model-download-progress` as it arrives, and answer it as a Model Source at the commit it was downloaded at. A file the cache already holds at a commit `revision` names is answered without a request. No Mode waits for it and it waits for none; the same file already downloading is refused as `model-downloading`, and one cancelled answers `model-download-cancelled`.
@@ -104,7 +128,7 @@ pub async fn scan_scripts(app: AppHandle, processes: State<'_, Processes>, regis
 
 ## `run_macro`
 
-Run the Macro `id` of the Script file `script` as a Mode on the Current Resource, holding every subtitle of it and handing the Script its Snapshot with the Checked Segments at `checked_segments`, then write each edit it returns in turn as one step of the Undo History. It emits `pipeline-progress` as the script Phase starts. A Script that fails, or an edit breaking the rules of a Segment Change, fails as `script`.
+Run the Macro `id` of the Script file `script` as a Mode on the Current Resource, holding every subtitle of it and handing the Script its Snapshot with the Checked Segments at `checked_segments`. Each edit is written as the Script calls it, as one step of the Undo History, and the Script goes on with the Snapshot of what was written; what was written stays when the Macro then fails or is cancelled. It emits `pipeline-progress` as the script Phase starts and `project-changed` after each edit. A translation runs as `translate` or, for named Segments, `retranslate` does, with the options the Translate panel starts with, under the hold the Macro has; its Phases are emitted in turn, and the Model is freed when it ends or is cancelled. A Script that fails, or an edit breaking the rules of a Segment Change that the Script does not rescue, fails as `script`; a translation that fails and is not rescued fails as `translate` does.
 
 ```rust
 pub async fn run_macro(app: AppHandle, current: State<'_, CurrentProject>, mode_lock: State<'_, ModeLock>, processes: State<'_, Processes>, script: String, id: String, checked_segments: Vec<usize>) -> Result<(), Failure> {}
@@ -420,6 +444,14 @@ The saved translation settings: Batch size, retries before a failing group is sp
 
 ```rust
 pub fn translation_settings(app: AppHandle) -> Result<TranslationSettings, Failure> {}
+```
+
+## `translation_capabilities`
+
+What a translation of the Project can be asked for besides the translation itself - the Translation Glossary, a Rolling Summary, a Self-Review - by what the file of its translation Model says the Model is, the Project Model when there is one. With no Model ready it answers as for a language model.
+
+```rust
+pub fn translation_capabilities(app: AppHandle, current: State<'_, CurrentProject>) -> Result<TranslationCapabilities, Failure> {}
 ```
 
 ## `save_translation_settings`

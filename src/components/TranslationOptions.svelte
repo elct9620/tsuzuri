@@ -22,21 +22,29 @@
   const glossaryLabel = $derived(
     glossary === null
       ? t("translate.glossaryNone")
-      : t("translate.glossaryLoaded", {
-          file: fileName(glossary.file),
-          count: glossary.term_count,
-        }),
+      : !choices.capabilities.has_glossary
+        ? t("translate.notSupported")
+        : t("translate.glossaryLoaded", {
+            file: fileName(glossary.file),
+            count: glossary.term_count,
+          }),
   );
 
   /** Whether every option chosen is complete, pointing at the first that is not. */
   export function reportValidity(): boolean {
-    return !choices.hasSummary || (summaryWordsInput?.reportValidity() ?? true);
+    return (
+      !choices.isSummaryOn || (summaryWordsInput?.reportValidity() ?? true)
+    );
   }
 
   function chooseLanguage(event: Event & { currentTarget: HTMLSelectElement }) {
     choices.language = event.currentTarget.value as Language;
   }
 </script>
+
+{#snippet notSupported()}
+  <span class="text-base-content/70">{t("translate.notSupported")}</span>
+{/snippet}
 
 <p class="flex flex-wrap items-center gap-2">
   <span>{t("work.into")}</span>
@@ -61,9 +69,16 @@
     <input
       type="checkbox"
       class="checkbox checkbox-sm"
-      bind:checked={choices.hasSelfReview}
+      disabled={!choices.capabilities.has_self_review}
+      bind:checked={
+        () => choices.isSelfReviewOn,
+        (isChecked) => (choices.hasSelfReview = isChecked)
+      }
     />
     <span>{t("translate.selfReview")}</span>
+    {#if !choices.capabilities.has_self_review}
+      {@render notSupported()}
+    {/if}
   </label>
 </p>
 {#if !choices.isLanguageFixed}
@@ -71,20 +86,28 @@
     <input
       type="checkbox"
       class="checkbox checkbox-sm"
-      bind:checked={choices.hasSummary}
+      disabled={!choices.capabilities.has_rolling_summary}
+      bind:checked={
+        () => choices.isSummaryOn,
+        (isChecked) => (choices.hasSummary = isChecked)
+      }
     />
     <span>{t("translate.rollingSummary")}</span>
-    <input
-      type="number"
-      min="1"
-      step="1"
-      required
-      class="input input-sm validator w-20"
-      aria-label={t("translate.words")}
-      bind:value={choices.summaryWords}
-      bind:this={summaryWordsInput}
-    />
-    <span>{t("translate.words")}</span>
+    {#if choices.capabilities.has_rolling_summary}
+      <input
+        type="number"
+        min="1"
+        step="1"
+        required
+        class="input input-sm validator w-20"
+        aria-label={t("translate.words")}
+        bind:value={choices.summaryWords}
+        bind:this={summaryWordsInput}
+      />
+      <span>{t("translate.words")}</span>
+    {:else}
+      {@render notSupported()}
+    {/if}
   </label>
 {/if}
 {#if choices.isCleanupOffered}

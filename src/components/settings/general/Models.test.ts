@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/svelte";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
+  ModelLicense,
   ModelSettingsView,
   ModelSlot,
   ModelSource,
@@ -25,6 +26,19 @@ const QWEN: ModelSource = {
   file: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
   commit: "a06e946bb6b655725eafa393f4a9745d460374c9",
 };
+const PLAMO: ModelSource = {
+  kind: "repository",
+  repo: "pfnet/plamo-3-translate-2b-GGUF",
+  file: "plamo-3-translate-2b-Q4_K_M.gguf",
+  commit: "784723518cc5a92bdca184a79b4b9934c9543b2d",
+};
+const PLAMO_LICENSE: ModelLicense = {
+  id: "plamo-community-2026-11-17",
+  name: "PLaMo Community License",
+  attribution: "Built with PLaMo",
+  english_text: "PLaMo Community License Agreement",
+  japanese_text: "PLaMoコミュニティライセンス契約",
+};
 const PRESETS: PresetModel[] = [
   {
     slot: "transcription",
@@ -46,6 +60,13 @@ const PRESETS: PresetModel[] = [
     quantization: "Q4_K_M",
     source: QWEN,
     size: 2_497_281_120,
+  },
+  {
+    slot: "translation",
+    name: "PLaMo 3 Translate 2B",
+    quantization: "Q4_K_M",
+    source: PLAMO,
+    size: 1_807_203_040,
   },
 ];
 const OWN_QWEN: ModelSource = { kind: "file", path: "/models/qwen3-4b.gguf" };
@@ -141,6 +162,7 @@ describe("Models", () => {
           (preset) => preset.slot === (args as { slot: string }).slot,
         );
       if (command === "model_settings") return settings();
+      if (command === "pending_model_license") return null;
     });
   });
 
@@ -252,6 +274,94 @@ describe("Models", () => {
         [...group.querySelectorAll("option")].map((option) => option.value),
       ]),
     ).toEqual([["Breeze-ASR-25", ["0", "1"]]]);
+  });
+
+  /** Picks PLaMo in the translation slot while its licence is still to be accepted. */
+  async function pickPlamo(): Promise<void> {
+    await openSettings();
+    handlers.pending_model_license = () => PLAMO_LICENSE;
+    handlers.download_model = () => PLAMO;
+    handlers.choose_model = () => viewWith(PLAMO, { presetIndex: 1 });
+    await pick("翻譯", "1");
+  }
+
+  async function answerLicense(name: string): Promise<void> {
+    screen.getByRole("button", { name }).click();
+    await settle();
+    await settle();
+  }
+
+  // @behavior MD-057
+  it("downloads a Model under a licence only once it is accepted", async () => {
+    await pickPlamo();
+    const downloadBefore = sent("download_model");
+
+    await answerLicense("同意並下載");
+
+    expect([
+      downloadBefore,
+      sent("accept_model_license"),
+      sent("download_model"),
+      menu("翻譯").value,
+    ]).toEqual([
+      undefined,
+      { id: PLAMO_LICENSE.id },
+      {
+        repo: PLAMO.repo,
+        file: PLAMO.file,
+        revision: PLAMO.commit,
+      },
+      "1",
+    ]);
+  });
+
+  // @behavior MD-058
+  it("downloads nothing when the licence is declined", async () => {
+    settings = () => viewWith(QWEN, { presetIndex: 0 });
+    await pickPlamo();
+
+    await answerLicense("取消");
+
+    expect([
+      sent("accept_model_license"),
+      sent("download_model"),
+      menu("翻譯").value,
+      notifications(),
+    ]).toEqual([undefined, undefined, "0", []]);
+  });
+
+  // @behavior MD-059
+  it("shows the whole licence in English and Japanese beside its main points", async () => {
+    await pickPlamo();
+    const text = () =>
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: PLAMO_LICENSE.name,
+      }).value;
+    const englishText = text();
+
+    screen.getByRole("button", { name: "日本語" }).click();
+    await settle();
+
+    expect([englishText, text()]).toEqual([
+      PLAMO_LICENSE.english_text,
+      PLAMO_LICENSE.japanese_text,
+    ]);
+    expect(screen.getByText(/10 億日圓/)).not.toBeNull();
+    expect(screen.getByText("Built with PLaMo")).not.toBeNull();
+  });
+
+  // @behavior MD-060
+  it("opens where commercial use is registered without answering the licence", async () => {
+    await pickPlamo();
+
+    await answerLicense("開啟登記表單");
+
+    expect([
+      sent("open_license_registration"),
+      sent("accept_model_license"),
+      sent("download_model"),
+      screen.queryByRole("button", { name: "同意並下載" }) !== null,
+    ]).toEqual([{ id: PLAMO_LICENSE.id }, undefined, undefined, true]);
   });
 
   // @behavior MD-032

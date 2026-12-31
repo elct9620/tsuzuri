@@ -31,6 +31,8 @@ export class TaskRun {
   summary = $state("");
   /** The Phase reported last within the task, none before the first. */
   reachedPhase = $state<Phase | null>(null);
+  /** Every Phase reported within the task. */
+  enteredPhases = $state<Phase[]>([]);
   /** The percentage reported last, none for a Phase that cannot tell. */
   percent = $state<number | null>(null);
   /** Whether a Phase has been reported since the run began, so a bar has something to show. */
@@ -50,6 +52,7 @@ export class TaskRun {
     this.status = t("work.preparing");
     this.summary = t("work.preparing");
     this.reachedPhase = null;
+    this.enteredPhases = [];
   }
 
   /** Runs `body` as `task`, ending the run once it has, or saying why it failed. */
@@ -88,6 +91,8 @@ export class TaskRun {
     const summary = progressSummary(progress);
     this.summary = this.label === null ? summary : `${this.label} · ${summary}`;
     this.reachedPhase = progress.phase;
+    if (!this.enteredPhases.includes(progress.phase))
+      this.enteredPhases.push(progress.phase);
     this.percent = progress.percent;
     this.hasBar = true;
   }

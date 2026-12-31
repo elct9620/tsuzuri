@@ -10,6 +10,7 @@ What a Script reads of the Current Resource and which Scripts Tsuzuri loads, so 
 - `src/ui/failure.test.ts`
 - `examples/scripts/*.rb`
 - `src/components/MacroMenu.test.ts`
+- `src/components/TaskProgress.test.ts`
 - `src/components/ExportMenu.test.ts`
 - `src/components/settings/general/Scripts.test.ts`
 
@@ -45,7 +46,7 @@ A blank translation already counts as none when a subtitle is written, so the Sn
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.0` and a Script opening with `# tsuzuri-api: 1.0` |
+| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 1.0` |
 | When | whether it loads is checked |
 | Then | it loads |
 
@@ -55,7 +56,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.0` and a Script opening with `# tsuzuri-api: 1.1` |
+| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 1.2` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -63,7 +64,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.0` and a Script opening with `# tsuzuri-api: 2.0` |
+| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 2.0` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -103,13 +104,15 @@ An Export Format takes over the whole output, so what it returns is what is save
 | When | it writes a Snapshot holding `你好` |
 | Then | the text is `001 你好 2` |
 
-## `SR-011` Handing back the Segments each edit of a Macro returns
+## `SR-011` Stopping a Macro at the Segments its edit returns
+
+A Macro waits at each edit until Tsuzuri has written it, so what follows starts from what is there.
 
 | Step | Statement |
 | --- | --- |
 | Given | a Macro whose edit merges two Segments of one Speaker into one, joining their texts with `，` |
 | When | it runs on those two Segments |
-| Then | its one edit holds one Segment from the first start to the last end with the joined text |
+| Then | it stops at an edit holding one Segment from the first start to the last end with the joined text, and ends once that is written |
 
 ## `SR-012` Refusing an edit that returns something other than Segments
 
@@ -395,3 +398,254 @@ A menu reads the Scripts again when told, so an announcement for an unchanged sc
 | When | the Scripts are scanned again, unchanged and then changed |
 | Then | only the second scan announces `scripts-changed` |
 
+## `SR-044` Writing each Speaker's turn with the example transcript
+
+A transcript is read rather than played, so a run of one Speaker's Segments is one turn. A text ending without punctuation gets a comma before the next, and one ending with it is joined as it is.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/transcript.rb`, and Segments `內容A。`, `內容B` and `內容C` of `Speaker 1` then `內容D` of `Speaker 2` |
+| When | its Export Format writes them with Speakers |
+| Then | `Speaker 1` is written once above `內容A。內容B，內容C`, then `Speaker 2` above `內容D`, each beside the time its turn starts |
+
+## `SR-045` Starting a paragraph after a silence in the example transcript
+
+| Step | Statement |
+| --- | --- |
+| Given | two Segments of `Speaker 1` two seconds apart |
+| When | the example transcript writes them |
+| Then | each is a paragraph of its own under the one heading |
+
+## `SR-046` Ending a long paragraph that has no punctuation in the example transcript
+
+A paragraph past its length waits for a sentence end, which a transcription without punctuation never writes, so a second limit ends it anyway. Both limits follow the Language of the original, as English takes more characters than Chinese to say the same.
+
+| Step | Statement |
+| --- | --- |
+| Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
+| When | the example transcript writes them |
+| Then | they are two paragraphs |
+
+## `SR-047` Leaving a Segment without a Speaker out of the turn around it
+
+Diarization leaves a Segment nobody is heard during without a Speaker, even one between two Segments of one Speaker. It may be someone else's short reply, and joined to the turn it would read as that Speaker's words, so it stands alone.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Segment without a Speaker between two of `Speaker 1` |
+| When | the example transcript writes them |
+| Then | it stands under its time alone, between two turns of `Speaker 1` |
+
+## `SR-048` Joining a Segment without a Speaker to the turn around it when the example is changed to
+
+| Step | Statement |
+| --- | --- |
+| Given | the example transcript with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another between `Speaker 1` and `Speaker 2` |
+| When | it writes them |
+| Then | the first is in `Speaker 1`'s turn, and the second stands under its time alone |
+
+## `SR-049` Ending a run at a silence with the example Macro
+
+The Segments a run becomes are proofread and played after it, so a run ends where the talk pauses rather than where the Speaker changes. Texts are joined as the example transcript joins them.
+
+| Step | Statement |
+| --- | --- |
+| Given | `內容A。` and `內容B` of `Speaker 1` one after the other, then `內容C` of `Speaker 1` two seconds later |
+| When | the example Macro merges them |
+| Then | the subtitle holds `內容A。內容B`, then `內容C`, each at its own times |
+
+## `SR-050` Ending a long run with the example Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | thirty Segments of `Speaker 1` running on without punctuation, 270 characters in all |
+| When | the example Macro merges them |
+| Then | the subtitle holds two Segments |
+
+## `SR-051` Merging a Segment without a Speaker when the example Macro is changed to
+
+| Step | Statement |
+| --- | --- |
+| Given | the example Macro with `JOIN_UNKNOWN` set to `true`, a Segment without a Speaker between two of `Speaker 1`, and another after them |
+| When | it merges them |
+| Then | the first is merged into `Speaker 1`'s Segment, and the last stays as it is |
+
+## `SR-052` Handing the next edit what the one before left
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro with two edits, stopped at the first |
+| When | the first is written, leaving the Segments `A` and `B` |
+| Then | the second edit reads `A` and `B` |
+
+## `SR-053` Keeping the edits before a Macro fails
+
+A later step can take minutes, so its failure does not throw away what the steps before it finished.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with Segments `你好` and `世界`, and a Macro whose edit keeps the first and which then raises `boom` |
+| When | the Macro runs |
+| Then | it fails with the message `boom`, and the subtitle holds `你好` alone |
+
+## `SR-054` Undoing the edits of a Macro one at a time
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro run on two Segments, whose first edit left one and whose second left none |
+| When | the change is undone twice |
+| Then | the first undo brings back one Segment, and the second both |
+
+## `SR-055` Letting a Script go on from an edit that was refused
+
+A refused edit raises `Tsuzuri::Error` where it was called, with the reason as its message.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro whose edit returns a Segment ending before it starts, and which rescues the error with an edit writing its message as a text |
+| When | the Macro runs |
+| Then | the subtitle holds `invalid-times (number: 1)` |
+
+## `SR-056` Failing a Macro as the edit it did not rescue
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro whose edit returns a Segment ending before it starts |
+| When | the Macro runs |
+| Then | it fails naming the first Segment, as an edit refused is shown to the user |
+
+## `SR-057` Keeping the edits before a Macro is cancelled
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro still running after its edit left one Segment of two |
+| When | it is cancelled |
+| Then | its Step is stopped, and the subtitle holds that one Segment |
+
+## `SR-058` Keeping a subtitle's text out of what a Macro writes to its output
+
+What a Component writes to its output is logged, so a Macro says there only that it asks for something.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro whose edit returns the Segment `你好` |
+| When | the app starts itself as `script macro` on it |
+| Then | its output is the line `request` alone, and the request file holds `你好` |
+
+## `SR-059` Translating in a Macro what the edit before wrote
+
+The translation starts with what the Translate dialog starts with, and is its own step of the Undo History.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with Segments `你好` and `世界`, and a Macro merging them into `你好，世界` and then translating into `ja` |
+| When | the Macro runs, and the change is undone once |
+| Then | `你好，世界` was translated as one Segment, and the undo takes back the translation alone |
+
+## `SR-060` Translating only the Segments a Macro names
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with two Segments translated into `ja`, and a Macro translating into `ja` the Segment at position 1 |
+| When | the Macro runs |
+| Then | the second Segment is translated again, and the first keeps its translation |
+
+## `SR-061` Answering the positions a translation wrote
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro translating the Segments at positions 1, 0 and 1 again |
+| When | only the Segment at position 0 holds a translation afterwards |
+| Then | the call answers position 0 alone |
+
+## `SR-062` Refusing chosen Segments of a Language without a translation
+
+The dialog translates chosen Segments again only into a translation there is; started from none, the file would hold those alone and look like a whole translation.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with no `en` translation, and a Macro translating into `en` the Segment at position 0 |
+| When | the Macro runs |
+| Then | it fails saying there is no translation into `en` to write into |
+
+## `SR-063` Raising in the Script why a translation failed
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro merging two Segments and then translating, and a llama-server failing every request |
+| When | the Macro runs |
+| Then | the call raises `Tsuzuri::Error` starting `llama-request`, the merged Segment stays, and the Model is freed |
+
+## `SR-064` Freeing the Model when a Macro is cancelled while it translates
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro translating what its edit merged |
+| When | it is cancelled |
+| Then | the Model is freed, and the merged Segment stays |
+
+## `SR-065` Translating the Resource a Macro started on once another is selected
+
+A translation takes long enough for the user to look at another Resource meanwhile. It is written where it belongs, as the Translate Mode's is, while an edit is still refused, since it replaces what the editor shows.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro on `ep01` translating and then editing |
+| When | `ep02` is selected while it translates |
+| Then | the translation of `ep01` is written, the edit fails as `no-resource`, and `ep02` is untouched |
+
+## `SR-066` Showing the translation a Macro asks for as it is made
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro on a Resource showing no translation, translating into `ja` |
+| When | its first Batch is translated, and the translation then fails |
+| Then | the editor shows the Batch in `ja`, then what the files hold again |
+
+## `SR-067` Keeping the Checked Segments through a translation
+
+A translation moves no Segment, so a Macro's later steps can still work on the Segments the user checked.
+
+| Step | Statement |
+| --- | --- |
+| Given | the second Segment checked, and a Macro translating the Checked Segments |
+| When | the translation is written |
+| Then | the Snapshot still has the second Segment checked |
+
+## `SR-068` Keeping the Script's step running while a Macro translates
+
+What a Macro asks for is up to its Script, so its Phases cannot be laid out ahead.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro running on the Current Resource |
+| When | a translate progress event of 63% with 132 done of 210 arrives |
+| Then | the editor lists preparing the Components as done and running the Script as the one running, and shows the Phase, its percentage and 132 / 210 |
+
+## `SR-069` Joining a cut sentence before the example Macro translates
+
+A piece of a sentence is often translated wrong on its own. The cut may be within a word, so no punctuation is added where the pieces meet.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/translate_sentences.rb`, the Segments `我們用 machine`, `learning 做這件` and `事。`, then `你好`, and the second one checked |
+| When | its Macro runs |
+| Then | the subtitle holds `我們用 machine learning 做這件事。` then `你好`, and its `en` translation one cue for each |
+
+## `SR-070` Ending a sentence at a silence or another Speaker with the example Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | `內容A` of `Speaker 1`, `內容B` of `Speaker 1` a second later, then `內容C` of `Speaker 2` with no silence between, none with punctuation |
+| When | the example Macro translating sentences runs |
+| Then | the subtitle still holds the three Segments |
+
+## `SR-071` Ending a long sentence without punctuation with the example Macro
+
+A transcription may write no punctuation at all, and a sentence must not grow into a paragraph for it.
+
+| Step | Statement |
+| --- | --- |
+| Given | ten Segments running on without punctuation, 90 characters in all |
+| When | the example Macro translating sentences runs |
+| Then | the subtitle holds two Segments, of 54 and 36 characters |

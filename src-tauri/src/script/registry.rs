@@ -51,7 +51,7 @@ const API_DECLARATION: &str = "tsuzuri-api:";
 
 impl ApiVersion {
     /// The script API this app offers.
-    pub const CURRENT: ApiVersion = ApiVersion { major: 1, minor: 0 };
+    pub const CURRENT: ApiVersion = ApiVersion { major: 1, minor: 1 };
 
     /// The version `source` declares among the comments and blank lines it opens with, the current
     /// one when it declares none.
@@ -112,7 +112,7 @@ mod tests {
 
     // @behavior SR-004
     #[test]
-    fn loads_a_script_written_for_the_current_minor_version() {
+    fn loads_a_script_written_for_an_older_minor_version() {
         let declared = ApiVersion::declared_in("# tsuzuri-api: 1.0\n").unwrap();
         assert_eq!((declared, declared.is_loadable()), (version(1, 0), true));
     }
@@ -121,8 +121,8 @@ mod tests {
     #[test]
     fn refuses_a_script_written_for_a_newer_minor_version() {
         let declared =
-            ApiVersion::declared_in("#!/usr/bin/env ruby\n# tsuzuri-api: 1.1\n").unwrap();
-        assert_eq!((declared, declared.is_loadable()), (version(1, 1), false));
+            ApiVersion::declared_in("#!/usr/bin/env ruby\n# tsuzuri-api: 1.2\n").unwrap();
+        assert_eq!((declared, declared.is_loadable()), (version(1, 2), false));
     }
 
     // @behavior SR-006

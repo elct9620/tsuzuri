@@ -82,6 +82,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             project::commands::reload_project,
             translation::commands::save_translation_settings,
             translation::commands::translate,
+            translation::commands::translation_capabilities,
             translation::commands::translation_settings,
             project::commands::save_translation_glossary,
             project::commands::translation_glossary_table,

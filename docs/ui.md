@@ -907,6 +907,7 @@
 | 譯成 | 預設為專案上次的翻譯語言 | select |
 | 詞彙表 | 唯讀，`glossary.csv` 與筆數，沒有時為「無」 | — |
 | 選項 | 預設取自設定 | checkbox、input |
+| 模型做不到的選項 | 停用，旁邊寫原因 | checkbox |
 | 清理簡體 | 只在譯成 zh-TW 時出現 | checkbox |
 | 覆蓋提示 | 選的語言已有譯文時出現 | alert-warning |
 | 開始 | 關閉 modal 並開始，譯文逐批出現 | btn-primary |

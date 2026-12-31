@@ -422,6 +422,14 @@ The saved translation settings: Batch size, retries before a failing group is sp
 pub fn translation_settings(app: AppHandle) -> Result<TranslationSettings, Failure> {}
 ```
 
+## `translation_capabilities`
+
+What a translation of the Project can be asked for besides the translation itself - the Translation Glossary, a Rolling Summary, a Self-Review - by what the file of its translation Model says the Model is, the Project Model when there is one. With no Model ready it answers as for a language model.
+
+```rust
+pub fn translation_capabilities(app: AppHandle, current: State<'_, CurrentProject>) -> Result<TranslationCapabilities, Failure> {}
+```
+
 ## `save_translation_settings`
 
 Save the translation settings, with the Batch size, retries and reference lines each raised to at least one, and answer them as saved.

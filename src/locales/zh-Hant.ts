@@ -118,6 +118,7 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
     selfReview: "自我檢查",
     rollingSummary: "滾動摘要",
     words: "字",
+    notSupported: "目前的模型只會翻譯，沒有這個功能",
     glossary: "詞彙表",
     glossaryNone: "無詞彙表",
     glossaryLoaded: "{{file}}（{{count}} 筆）",

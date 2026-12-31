@@ -112,6 +112,7 @@ const en = {
     selfReview: "Self-review",
     rollingSummary: "Rolling summary",
     words: "words",
+    notSupported: "Not available: the current model only translates",
     glossary: "Glossary",
     glossaryNone: "No glossary",
     glossaryLoaded_one: "{{file}} ({{count}} term)",

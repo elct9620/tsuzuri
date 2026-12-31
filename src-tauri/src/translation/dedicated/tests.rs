@@ -122,6 +122,45 @@ fn asks_every_other_model_as_a_language_model() {
     }
 }
 
+// @behavior TL-122
+#[test]
+fn answers_what_the_translation_model_can_do() {
+    let dir = TempDir::new("tl-capabilities");
+    let path = dir.path().join("model.gguf");
+    gguf::write_metadata(
+        &path,
+        &[
+            ("general.architecture", "plamo3"),
+            ("general.name", "plamo-3-translate-2b"),
+        ],
+    );
+    let every_capability = method::TranslationCapabilities {
+        has_glossary: true,
+        has_rolling_summary: true,
+        has_self_review: true,
+    };
+    let unset = ModelSettings::default();
+    let dedicated = ModelSettings::default().with_project_model(
+        ModelSlot::Translation,
+        Some(crate::model_source::ModelSource::File { path }),
+    );
+
+    let capabilities = [&unset, &dedicated]
+        .map(|settings| TranslationMethod::from_model_settings(settings).capabilities());
+
+    assert_eq!(
+        capabilities,
+        [
+            every_capability,
+            method::TranslationCapabilities {
+                has_rolling_summary: false,
+                has_self_review: false,
+                ..every_capability
+            }
+        ]
+    );
+}
+
 // @behavior TL-110
 #[test]
 fn loads_a_dedicated_model_without_what_only_a_language_model_takes() {

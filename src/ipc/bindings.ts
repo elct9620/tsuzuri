@@ -129,6 +129,8 @@ export const commands = {
 	/**  Saves the settings, stopping the Resident llama-server when it is turned off and starting it when turned on. */
 	saveTranslationSettings: (settings: TranslationSettings) => __TAURI_INVOKE<TranslationSettings>("save_translation_settings", { settings }),
 	translate: (target: Language, options: TranslationOptions) => __TAURI_INVOKE<Translation>("translate", { target, options }),
+	/**  What the Model the Project translates with can do, the Project Model when there is one. */
+	translationCapabilities: () => __TAURI_INVOKE<TranslationCapabilities>("translation_capabilities"),
 	translationSettings: () => __TAURI_INVOKE<TranslationSettings>("translation_settings"),
 	saveTranslationGlossary: (rows: GlossaryRow[]) => __TAURI_INVOKE<null>("save_translation_glossary", { rows }),
 	translationGlossaryTable: () => __TAURI_INVOKE<GlossaryTable>("translation_glossary_table"),
@@ -886,6 +888,13 @@ export type Translation = {
 	 *  times in what was written.
 	 */
 	unmatched_count: number,
+};
+
+/**  What a translation can be asked for besides the translation itself. */
+export type TranslationCapabilities = {
+	has_glossary: boolean,
+	has_rolling_summary: boolean,
+	has_self_review: boolean,
 };
 
 /**

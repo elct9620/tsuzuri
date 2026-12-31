@@ -992,3 +992,29 @@ Its chat template refuses the request otherwise, which would end the translation
 | Given | a llama-server that answers a line with an error |
 | When | a translation-dedicated Model translates |
 | Then | the translation fails with what llama-server answered |
+
+## `TL-122` Answering what the translation Model can do
+
+The options follow what the Model can do, so a family added later needs no change to the dialog.
+
+| Step | Statement |
+| --- | --- |
+| Given | no translation Model, or PLaMo Translate as the Project Model |
+| When | the capabilities are asked for |
+| Then | without a Model everything a language model can do is offered, and with PLaMo Translate only the Translation Glossary is |
+
+## `TL-123` Turning off what the Model cannot do and saying why
+
+| Step | Statement |
+| --- | --- |
+| Given | the translate dialog, with Self-Review and the Rolling Summary checked before a translation-dedicated Model was chosen |
+| When | it is opened again and the translation is started |
+| Then | both are unchecked and disabled, each beside the reason, and the translation is asked for with neither |
+
+## `TL-124` Leaving out the search for Split Sentences once a translation passed it over
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation by a translation-dedicated Model |
+| When | it goes from loading the Model to translating |
+| Then | the list of Phases no longer names the search for Split Sentences |

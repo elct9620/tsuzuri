@@ -139,7 +139,7 @@ Svelte 元件 ─▶ ipc/<情境>.ts ─▶ bindings.ts ─▶ <情境>/commands
 | `project.ts` | `project/commands.rs` | 專案、版本、詞彙表 |
 | `editing.ts` | `project/commands.rs` | 編輯、搜尋、取代、清理、段落改動、復原 |
 | `transcription.ts` | `transcription/commands.rs` | `transcribe` |
-| `translation.ts` | `translation/commands.rs` | `translate`、`retranslate`、翻譯設定 |
+| `translation.ts` | `translation/commands.rs` | `translate`、`retranslate`、模型的能力、翻譯設定 |
 | `diarization.ts` | `diarization/commands.rs` | `diarize` |
 | `toolchain.ts` | `toolchain/commands.rs` | 元件、模型設定與下載 |
 | `waveform.ts` | `waveform/commands.rs` | `extract_waveform` |

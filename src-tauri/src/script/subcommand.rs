@@ -15,8 +15,8 @@ pub const SCRIPT_ARGUMENT: &str = "script";
 
 /// Runs the script Step when `args` (the program first) ask for it, answering its exit code. A
 /// Macro tells the app on `stdout` when it asks for something, and reads on `stdin` when the app
-/// has answered. What the Script prints goes to neither, but to the file named last; a scan runs for
-/// no Project, and leaves it out.
+/// has responded. What the Script prints goes to neither, but to the file named last; a scan runs
+/// for no Project, and leaves it out.
 pub fn run_script_subcommand(
     args: &[String],
     stdin: &mut impl BufRead,
@@ -89,7 +89,7 @@ fn write_formatted_text(
 }
 
 /// Runs the Macro `id` through the files in `directory`, stopping at each thing it asks for until
-/// the app has answered.
+/// the app has responded.
 fn run_macro_in(
     directory: &str,
     script: &str,
@@ -110,14 +110,16 @@ fn run_macro_in(
         writeln!(stdout, "{REQUEST_LINE}")
             .and_then(|()| stdout.flush())
             .map_err(io_message)?;
-        if asked_request == MacroRequest::EndRefused {
+        if asked_request == MacroRequest::Fail {
             break;
         }
         if stdin.read_line(&mut String::new()).map_err(io_message)? == 0 {
-            return Err("Tsuzuri ended before it answered the Macro".to_string());
+            return Err("Tsuzuri ended before it responded to the Macro".to_string());
         }
-        let answer = exchange.answer().map_err(io_message)?;
-        request = interpreter.resume_macro(&answer).map_err(failure_message)?;
+        let response = exchange.response().map_err(io_message)?;
+        request = interpreter
+            .resume_macro(&response)
+            .map_err(failure_message)?;
     }
     Ok(())
 }
@@ -251,7 +253,7 @@ mod tests {
 
     /// The exit code, output and error output of a Macro whose one edit leaves `GREETING` as it is,
     /// given `stdin`, with the directory it ran in.
-    fn run_macro_answered_by(name: &str, stdin: &str) -> (Option<i32>, String, String, TempDir) {
+    fn run_macro_with_stdin(name: &str, stdin: &str) -> (Option<i32>, String, String, TempDir) {
         let dir = TempDir::new(name);
         let script = path(&dir, "macro.rb");
         std::fs::write(
@@ -261,7 +263,7 @@ mod tests {
         .unwrap();
         std::fs::write(path(&dir, "snapshot.json"), GREETING).unwrap();
         std::fs::write(
-            path(&dir, "answer.json"),
+            path(&dir, "response.json"),
             format!(r#"{{"snapshot": {GREETING}, "refusal": null}}"#),
         )
         .unwrap();
@@ -289,7 +291,7 @@ mod tests {
     // @behavior SR-058
     #[test]
     fn asks_for_an_edit_without_writing_its_text_to_the_output() {
-        let (code, stdout, stderr, dir) = run_macro_answered_by("script-macro", "answer\n");
+        let (code, stdout, stderr, dir) = run_macro_with_stdin("script-macro", "response\n");
 
         let request = std::fs::read_to_string(path(&dir, "request.json")).unwrap();
         assert_eq!(
@@ -300,12 +302,12 @@ mod tests {
     }
 
     #[test]
-    fn ends_a_macro_the_app_no_longer_answers() {
-        let (code, _, stderr, _dir) = run_macro_answered_by("script-macro-unanswered", "");
+    fn ends_a_macro_the_app_no_longer_responds_to() {
+        let (code, _, stderr, _dir) = run_macro_with_stdin("script-macro-no-response", "");
 
         assert_eq!(
             (code, stderr.as_str()),
-            (Some(1), "Tsuzuri ended before it answered the Macro\n")
+            (Some(1), "Tsuzuri ended before it responded to the Macro\n")
         );
     }
 }

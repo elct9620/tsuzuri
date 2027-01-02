@@ -65,12 +65,14 @@ pub async fn run_macro(
         tsuzuri: &tsuzuri,
         script: &script,
         id: &id,
+        registry: app.state::<ScriptRegistry>().inner(),
         checked_segments,
         work: &work,
         output: &output,
         transcription: &transcription_tools(&app, &resident)?,
         diarization: &diarization_tools(&app, &resident)?,
         translation: &translation_tools(&app, &resident)?,
+        save_dialog: &app,
     };
     run_mode(&mode, &run, current.inner(), phases).await
 }

@@ -33,14 +33,14 @@ module Tsuzuri
         raise Error, "edit must return an Array of Tsuzuri::Segment or nil"
       end
 
-      __ask({ kind: "edit", segments: segments.map(&:to_h) })
+      __send_request({ kind: "edit", segments: segments.map(&:to_h) })
       @snapshot
     end
 
     # Transcribes the whole media file with what the Transcribe dialog starts with, in place of the
     # subtitle there is, if any. Answers the positions of the Segments it wrote.
     def transcribe
-      __ask({ kind: "transcribe" })
+      __send_request({ kind: "transcribe" })
       (0...@snapshot.segments.size).to_a
     end
 
@@ -48,7 +48,7 @@ module Tsuzuri
     # names there are. Answers every SpeakerTurn heard in the media file by when it starts, each
     # with its Speaker's name as a Segment holds it; those of different Speakers may overlap.
     def diarize
-      __ask({ kind: "diarize" })
+      __send_request({ kind: "diarize" })
     end
 
     # Translates the original into the Language `to` with what the Translate dialog starts with:
@@ -70,29 +70,44 @@ module Tsuzuri
         end
       end
 
-      __ask({ kind: "translate", to: language, segments: segments })
+      __send_request({ kind: "translate", to: language, segments: segments })
       (segments || (0...count).to_a).uniq.sort.select { |at| @snapshot.segments[at].texts.key?(language) }
     end
 
-    # Whether `error` is the refusal Tsuzuri last answered.
+    # Runs the Macro registered as `id`, by this Script or else by another on this machine, and goes
+    # on once it has ended, with the Snapshot as it left it. It starts with the Checked Segments
+    # there are.
+    def run(id)
+      __send_request({ kind: "run", id: id })
+      nil
+    end
+
+    # Saves the Resource as it is now in the Export Format registered as `id`, by this Script or
+    # else by another on this machine, where the user picks in the save dialog, which opens as the
+    # Export menu opens it. Answers whether it was saved, false when the user cancelled the dialog.
+    def export(id, speakers: true, blank_lines: true)
+      __send_request({ kind: "export", id: id, has_speakers: speakers, has_blank_lines: blank_lines })
+    end
+
+    # Whether `error` is the refusal Tsuzuri last responded with.
     def __refusal?(error)
       error.equal?(@refusal)
     end
 
-    # Leaves the Macro until Tsuzuri has carried out `request`, answering the Speaker Turns when it
-    # asked for those. It raises why when Tsuzuri refuses, or when it could not read the request and
-    # so answers no Snapshot. From a Fiber the Script made,
-    # leaving would only go back to the Script.
-    def __ask(request)
+    # Leaves the Macro until Tsuzuri has carried out `request`, answering what it gives back beside
+    # the Snapshot, if anything. It raises why when Tsuzuri refuses, or when it could not read the
+    # request and so responds with no Snapshot. From a Fiber the Script made, leaving would only go back
+    # to the Script.
+    def __send_request(request)
       raise Error, "call context from the Macro's own block, not from a Fiber" unless Fiber.current == @fiber
 
-      snapshot, reason, speaker_turns = Fiber.yield(Tsuzuri.__json(request))
+      snapshot, reason, result = Fiber.yield(Tsuzuri.__json(request))
       raise Error, reason unless snapshot
 
       @snapshot = snapshot
       raise @refusal = Error.new(reason) if reason
 
-      speaker_turns
+      result
     end
   end
 
@@ -137,17 +152,17 @@ module Tsuzuri
         rescue Error => error
           raise error unless context.__refusal?(error)
 
-          __json({ kind: "end-refused" })
+          __json({ kind: "fail" })
         end
       end
       @macro.resume
     end
 
     # Goes on with the Macro as `__start_macro` does, handing the call it left the Snapshot as it is
-    # now, why Tsuzuri refused, or nil when it did not, and the Speaker Turns a diarization heard; no
+    # now, why Tsuzuri refused, or nil when it did not, and what the call answers, when anything; no
     # Snapshot when it could not read what the call asked for.
-    def __resume_macro(snapshot, reason, speaker_turns = nil)
-      @macro.resume(snapshot, reason, speaker_turns)
+    def __resume_macro(snapshot, reason, result = nil)
+      @macro.resume(snapshot, reason, result)
     end
 
     def __block(id, kind)

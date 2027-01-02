@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,8 @@ pub fn clear_output(path: &Path) -> io::Result<()> {
 }
 
 /// What one run of a Script prints, kept in the Project it ran on. The app's log is no place for
-/// it: users hand that to others, and a Script prints subtitles.
+/// it: users hand that to others, and a Script prints subtitles. A Macro run by another prints to
+/// the same file while that one waits, so each writes after what is there.
 pub struct ScriptOutput {
     path: PathBuf,
     /// None until the Script prints, as most never do.
@@ -49,7 +50,9 @@ impl io::Write for ScriptOutput {
                 if let Some(directory) = self.path.parent() {
                     fs::create_dir_all(directory)?;
                 }
-                self.file.insert(File::create(&self.path)?)
+                let mut options = OpenOptions::new();
+                options.append(true).create(true);
+                self.file.insert(options.open(&self.path)?)
             }
         };
         file.write(bytes)

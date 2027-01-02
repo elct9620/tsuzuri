@@ -66,12 +66,12 @@ fn files_in(directory: &Path) -> Vec<String> {
 const UNTRANSCRIBED: &str =
     r#"{"primary": "zh-TW", "languages": ["zh-TW"], "checked_segments": [], "segments": []}"#;
 
-/// Runs the Macro `print` of `script` on `snapshot` in `dir`, answering what it asks for with
+/// Runs the Macro `print` of `script` on `snapshot` in `dir`, responding to what it asks for with
 /// `GREETING` and one Speaker Turn.
 fn run_macro(dir: &RunDir, script: &Path, snapshot: &str) -> Output {
     dir.write("snapshot.json", snapshot);
     dir.write(
-        "answer.json",
+        "response.json",
         &format!(
             r#"{{"snapshot": {GREETING}, "refusal": null,
                 "speaker_turns": [{{"start_ms": 0, "end_ms": 900, "speaker": 0}}]}}"#
@@ -86,7 +86,12 @@ fn run_macro(dir: &RunDir, script: &Path, snapshot: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"answer\n").unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"response\n")
+        .unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -160,6 +165,47 @@ fn asks_the_app_to_diarize() {
             (Some(0), "request\n".to_string(), String::new()),
             r#"{"kind":"diarize"}"#.to_string(),
             "[{start_ms: 0, end_ms: 900, speaker: \"Speaker 1\"}]\n".to_string()
+        )
+    );
+}
+
+// @behavior SR-122
+#[test]
+fn asks_the_app_to_run_another_macro() {
+    let dir = RunDir::new("script-step-run");
+    let script = dir.write(
+        "print.rb",
+        "Tsuzuri.macro(:print) { |context| p context.run(:merge_runs) }",
+    );
+
+    let output = run_macro(&dir, &script, GREETING);
+
+    assert_eq!(
+        (streams(&output), dir.read("request.json")),
+        (
+            (Some(0), "request\n".to_string(), String::new()),
+            r#"{"kind":"run","id":"merge_runs"}"#.to_string()
+        )
+    );
+}
+
+// @behavior SR-129
+#[test]
+fn asks_the_app_to_export() {
+    let dir = RunDir::new("script-step-export");
+    let script = dir.write(
+        "print.rb",
+        "Tsuzuri.macro(:print) { |context| context.export(:tsv, blank_lines: false) }",
+    );
+
+    let output = run_macro(&dir, &script, GREETING);
+
+    assert_eq!(
+        (streams(&output), dir.read("request.json")),
+        (
+            (Some(0), "request\n".to_string(), String::new()),
+            r#"{"kind":"export","id":"tsv","has_speakers":true,"has_blank_lines":false}"#
+                .to_string()
         )
     );
 }

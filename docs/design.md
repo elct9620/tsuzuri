@@ -50,7 +50,7 @@ Webview 顯示的資料都向 Rust 查詢，變更也都寫進 Rust，自己只�
 | 11 介面 | ✅ | — |
 | 12 首次設定引導 | 📋 | 全部 |
 | 13 建置與釋出 | 🚧 | Metal shader |
-| 14 腳本 | 🚧 | Project 腳本、目錄、其餘動作、事件 |
+| 14 腳本 | 🚧 | Project 腳本、目錄、事件 |
 
 ✅ 完成、🚧 進行中、📋 未開始。已有的功能寫在各章，行為列在各章開頭指向的 `.spec/behavior/`。章節依實作的相依關係排列。
 
@@ -1677,6 +1677,8 @@ end
 |---|---|
 | 1.0 | 匯出格式、`context.edit` |
 | 1.1 | `context.translate` |
+| 1.2 | `context.transcribe`、`context.diarize` |
+| 1.3 | `context.run`、`context.export` |
 
 寫法同 Ruby 的 `# frozen_string_literal:`，先例是 VS Code 擴充套件的 `engines.vscode`。
 
@@ -1769,7 +1771,7 @@ context.run(:merge_runs)                  # another macro
 | 使用者取消 | 結束子行程，已完成的步驟留著 |
 | 沒接住的錯誤 | 結束巨集並通知，已完成的步驟留著 |
 
-目前有 `snapshot`、`edit`、`transcribe`、`diarize` 與 `translate`，其餘之後才做。參數對應對話方塊可改的項目，唯讀的沿用專案設定。巨集呼叫的任務在巨集自己的輪次裡執行，中途不再確認覆蓋，每步各算一步復原。
+`transcribe` 還不能指定段落。參數對應對話方塊可改的項目，唯讀的沿用專案設定。巨集呼叫的任務在巨集自己的輪次裡執行，中途不再確認覆蓋，每步各算一步復原。
 
 #### 14.11.1 來回
 
@@ -1778,14 +1780,14 @@ context.run(:merge_runs)                  # another macro
 ```
   child (Script in a Fiber)                 App (MacroMode)
   context.edit ─── request.json, a line ──▶ check, write, one undo step
-  goes on      ◀── answer.json, a line ──── new Snapshot, or the reason refused
+  goes on      ◀── response.json, a line ── new Snapshot, or the reason refused
 ```
 
 | 選擇 | 原因 |
 |---|---|
 | 用 Fiber 離開 | 腳本仍然沒有 IO |
 | 內容走工作目錄的檔案 | 子行程的輸出會寫進 log |
-| 寫完才回答 | 下一步讀到寫好的字幕 |
+| 寫完才回應 | 下一步讀到寫好的字幕 |
 
 `sort`、`index` 這類由 C 呼叫區塊的方法不能離開 Fiber，在裡面呼叫動作會丟出 `FiberError`。
 
@@ -1845,7 +1847,61 @@ App 只依重疊最長指派（8.1），準不準由腳本判斷，例如看重�
 | 之後的步驟 | 結果 |
 |---|---|
 | 轉錄、辨識、翻譯 | 照樣寫回原本的資源 |
+| 匯出 | 照樣匯出原本的資源 |
 | 編輯 | 拒絕，它會取代畫面上的字幕 |
+
+#### 14.11.6 執行其他巨集
+
+`run` 以名稱執行另一個巨集，等它結束再接著跑，讓腳本重用別的腳本而不必複製。
+
+```
+  main.rb :main ── run(:shorten) ──▶ App ──▶ new child: shorten.rb :shorten
+       waits                         │            same hold, same Mode Run
+       goes on  ◀── new Snapshot ────┘◀── ends
+```
+
+| 情況 | 結果 |
+|---|---|
+| 自己的腳本有註冊 | 執行自己的 |
+| 只有一個其他腳本註冊 | 執行那一個 |
+| 多個其他腳本註冊 | 丟出 `Tsuzuri::Error` |
+| 沒有腳本註冊 | 丟出 `Tsuzuri::Error` |
+| 它正在等目前的巨集 | 丟出 `Tsuzuri::Error` |
+| 它沒有完成 | 丟出 `Tsuzuri::Error`，已完成的步驟留著 |
+
+先找自己的腳本，別人的腳本才不會換掉它用的巨集。同名時不猜，因為選錯會改掉整份字幕。名稱依最近一次掃描的結果尋找。
+
+#### 14.11.7 同一次執行
+
+對使用者來說，一個巨集執行了幾個巨集，仍然是他按下的那一次。
+
+| 項目 | 做法 |
+|---|---|
+| 勾選的段落 | 傳給被執行的巨集 |
+| 備份（2.5.1） | 整次只留一份 |
+| 復原 | 每步各算一步 |
+| 腳本輸出 | 都寫進按下的腳本的檔案 |
+| 取消 | 全部結束 |
+
+`run` 沒有回傳值，結果看 `snapshot`。每個巨集各用一個子行程，兩邊的 `def` 不會互相蓋掉（14.10）。
+
+#### 14.11.8 匯出
+
+`export` 以名稱找匯出格式，找法同 `run`，執行到這一步才打開存檔對話框。
+
+```ruby
+context.export(:transcript, speakers: true, blank_lines: true)   # => true, or false when cancelled
+```
+
+| 情況 | 結果 |
+|---|---|
+| 使用者選好位置 | 寫入後回傳 `true` |
+| 使用者取消 | 回傳 `false`，巨集繼續 |
+| 沒有段落 | 丟出 `Tsuzuri::Error` |
+| 匯出格式失敗 | 丟出 `Tsuzuri::Error`，不寫入 |
+| 等待時取消巨集 | 巨集結束，之後選的位置不算 |
+
+位置由使用者決定，腳本不能指定也拿不到，仍然碰不到檔案（14.3）。預設的檔名同匯出選單。自動存到專案資料夾可能蓋掉同名的檔案。只接受腳本註冊的格式，SRT 本來就會寫回（2.4）。
 
 ### 14.12 匯出格式
 

@@ -27,6 +27,18 @@ pub enum Registration {
     },
 }
 
+impl Registration {
+    /// Whether it is the Macro registered as `id`.
+    pub fn is_macro(&self, id: &str) -> bool {
+        matches!(self, Registration::Macro { id: registered_id, .. } if registered_id == id)
+    }
+
+    /// Whether it is the Export Format registered as `id`.
+    pub fn is_export_format(&self, id: &str) -> bool {
+        matches!(self, Registration::ExportFormat { id: registered_id, .. } if registered_id == id)
+    }
+}
+
 /// Why a Script does not load or run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -45,13 +57,24 @@ pub enum ScriptFailure {
     UnorderedTimes { number: usize },
     /// A returned text in a Language the Resource has no subtitle in.
     UnheldLanguage { language: Language },
+    /// A Macro asked to run that no Script registers.
+    MacroNotFound { id: String },
+    /// A Macro asked to run that the Script asking does not register and several others do.
+    AmbiguousMacro { id: String, scripts: Vec<String> },
+    /// A Macro asked to run by one it is itself running, directly or through others.
+    CircularMacroRun { id: String },
+    /// An Export Format asked to save in that no Script registers.
+    ExportFormatNotFound { id: String },
+    /// An Export Format asked to save in that the Script asking does not register and several
+    /// others do.
+    AmbiguousExportFormat { id: String, scripts: Vec<String> },
 }
 
 const API_DECLARATION: &str = "tsuzuri-api:";
 
 impl ApiVersion {
     /// The script API this app offers.
-    pub const CURRENT: ApiVersion = ApiVersion { major: 1, minor: 2 };
+    pub const CURRENT: ApiVersion = ApiVersion { major: 1, minor: 3 };
 
     /// The version `source` declares among the comments and blank lines it opens with, the current
     /// one when it declares none.
@@ -121,8 +144,8 @@ mod tests {
     #[test]
     fn refuses_a_script_written_for_a_newer_minor_version() {
         let declared =
-            ApiVersion::declared_in("#!/usr/bin/env ruby\n# tsuzuri-api: 1.3\n").unwrap();
-        assert_eq!((declared, declared.is_loadable()), (version(1, 3), false));
+            ApiVersion::declared_in("#!/usr/bin/env ruby\n# tsuzuri-api: 1.4\n").unwrap();
+        assert_eq!((declared, declared.is_loadable()), (version(1, 4), false));
     }
 
     // @behavior SR-006

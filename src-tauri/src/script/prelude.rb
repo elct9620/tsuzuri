@@ -161,7 +161,7 @@ module Tsuzuri
 end
 
 # mruby's own `p` and `print` write to the process's output, where a Macro tells Tsuzuri that it
-# asks for something.
+# asks for something, and its `puts` comes with the I/O left out.
 module Kernel
   private
 
@@ -172,6 +172,12 @@ module Kernel
 
   def print(*objects)
     Tsuzuri.__print(objects.map(&:to_s).join)
+    nil
+  end
+
+  def puts(*objects)
+    lines = objects.empty? ? [""] : objects.flatten.map(&:to_s)
+    Tsuzuri.__print(lines.map { |line| line.end_with?("\n") ? line : "#{line}\n" }.join)
     nil
   end
 end

@@ -1689,10 +1689,10 @@ end
 
 #### 14.10.1 腳本輸出
 
-腳本以 `p`、`print` 印出的內容（腳本輸出）寫進專案的 `.tsuzuri/logs/`，路徑由 App 交給子行程。
+腳本以 `p`、`print`、`puts` 印出的內容（腳本輸出）寫進專案的 `.tsuzuri/logs/`，路徑由 App 交給子行程。
 
 ```
-  interview.rb  ── p, print ──▶  .tsuzuri/logs/interview.rb.log     started over each run
+  interview.rb  ── p, puts  ──▶  .tsuzuri/logs/interview.rb.log     started over each run
                 ── request  ──▶  stdout ──▶ App ──▶ log
 ```
 
@@ -1804,7 +1804,7 @@ context.run(:merge_runs)                  # another macro
 | `stdlib-io` | 全部不編 |
 | `metaprog` | 只留 `compiler` |
 
-`sprintf` 寫得出 `001`，`compiler` 讓 App 能讀 `.rb` 原始程式碼。`MRB_UTF8_STRING` 讓中文逐字處理。mruby 沒有 Regexp，字串以 `String` 的方法處理。
+`sprintf` 寫得出 `001`，`compiler` 讓 App 能讀 `.rb` 原始程式碼。`MRB_UTF8_STRING` 讓中文逐字處理。mruby 沒有 Regexp，字串以 `String` 的方法處理。`puts` 在 `stdlib-io` 裡，所以由 prelude 提供（14.10.1）。
 
 ## 15 風險與待驗證
 

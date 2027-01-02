@@ -706,3 +706,13 @@ A scan only reads what a Script registers, and no Project may be open to keep wh
 | Given | `print.rb`, printing `你好` at its top level and registering a Macro whose block prints `1` |
 | When | the app starts itself as `script scan` on it |
 | Then | its output is empty, the registrations list the Macro, and no other file is written |
+
+## `SR-078` Printing lines with `puts`
+
+`puts` is what a Ruby author reaches for first, though mruby keeps it with the I/O a Script does without.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Script calling `puts` with `你好` and the nested Array `[1, [nil, "二\n"]]`, then with nothing |
+| When | it is loaded |
+| Then | its output holds `你好`, `1`, an empty line, `二` and another empty line |

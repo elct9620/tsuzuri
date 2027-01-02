@@ -102,7 +102,7 @@ impl ScriptInterpreter {
             .transpose()
     }
 
-    /// Defines `Tsuzuri.__print`, which the prelude's `p` and `print` write through.
+    /// Defines `Tsuzuri.__print`, which the prelude's `p`, `print` and `puts` write through.
     fn define_print(&self) -> Result<(), beni::Error> {
         self.mrb.module_get(c"Tsuzuri")?.define_singleton_method(
             &self.mrb,
@@ -600,6 +600,18 @@ mod tests {
                 "1二\"你好\"\n1\n2\n"
             )
         );
+    }
+
+    // @behavior SR-078
+    #[test]
+    fn puts_each_object_on_a_line_of_its_own() {
+        let output = SharedOutput::default();
+
+        ScriptInterpreter::load("puts '你好', [1, [nil, \"二\\n\"]]; puts", output.clone())
+            .unwrap();
+
+        let printed = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(printed, "你好\n1\n\n二\n\n");
     }
 
     #[test]

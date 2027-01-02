@@ -2,15 +2,24 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::registry::{ScriptFile, ScriptOrigin};
+
 /// Where a Project keeps what its runs of Scripts print, in a directory the Resource list never
 /// reads.
 const LOGS_DIR: [&str; 2] = [".tsuzuri", "logs"];
 /// The extension added to a Script's own for the file holding what it prints.
 const OUTPUT_EXTENSION: &str = "log";
+/// What tells a Project's Script before that extension, which no Script's own name ends in.
+const PROJECT_MARK: &str = "project";
 
-/// Where `script` prints in the Project at `directory`, whichever directory it is in itself.
-pub fn output_path(directory: &Path, script: &Path) -> PathBuf {
-    let name = script.with_added_extension(OUTPUT_EXTENSION);
+/// Where `script` prints in the Project at `directory`, apart from a Script of the same name of the
+/// other origin.
+pub fn output_path(directory: &Path, script: &ScriptFile) -> PathBuf {
+    let mut name = PathBuf::from(&script.name);
+    if script.origin == ScriptOrigin::Project {
+        name.add_extension(PROJECT_MARK);
+    }
+    name.add_extension(OUTPUT_EXTENSION);
     // Part by part, as Windows' explorer opens no path with a `/` in it.
     let mut path = directory.to_path_buf();
     path.extend(LOGS_DIR);
@@ -74,7 +83,7 @@ mod tests {
     #[test]
     fn starts_over_each_time_a_script_runs() {
         let dir = TempDir::new("script-output");
-        let path = output_path(dir.path(), Path::new("scripts/interview.rb"));
+        let path = output_path(dir.path(), &ScriptFile::of_user("interview.rb"));
         clear_output(&path).unwrap();
         ScriptOutput::new(path.clone()).write_all(b"1").unwrap();
         let was_written = path.exists();
@@ -97,8 +106,24 @@ mod tests {
         let directory = Path::new("lecture");
 
         assert_eq!(
-            ["../../run.rb", "/bin/run.sh"].map(|script| output_path(directory, Path::new(script))),
+            ["../../run.rb", "/bin/run.sh"]
+                .map(|script| output_path(directory, &ScriptFile::of_user(script))),
             ["run.rb.log", "run.sh.log"].map(|name| directory.join(".tsuzuri/logs").join(name))
+        );
+    }
+
+    // @behavior SR-133
+    #[test]
+    fn keeps_what_scripts_of_one_name_print_apart() {
+        let scripts = [
+            ScriptFile::of_user("lab.rb"),
+            ScriptFile::of_project("lab.rb"),
+        ];
+
+        assert_eq!(
+            scripts.map(|script| output_path(Path::new("lecture"), &script)),
+            ["lab.rb.log", "lab.rb.project.log"]
+                .map(|name| Path::new("lecture/.tsuzuri/logs").join(name))
         );
     }
 

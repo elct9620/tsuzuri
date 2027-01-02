@@ -56,6 +56,7 @@
   let speakersDialog: SpeakersDialog;
   let shiftDialog: ShiftDialog;
   let editorLayout: EditorLayout;
+  let settingsPage: SettingsPage;
 
   const dock = new ResourceDock();
   const playback = new Playback();
@@ -68,6 +69,12 @@
   function openSettings(): void {
     playback.media.pause();
     isSettingsShown = true;
+  }
+
+  /** Shows the settings at the Scripts, where a Project's are trusted. */
+  function openScriptSettings(): void {
+    settingsPage.showSection("scripts");
+    openSettings();
   }
   const feed = projectFeed();
   const comparison = editorComparison();
@@ -133,6 +140,7 @@
           openTranscription={() => transcriptionDialog.open()}
           openTranslation={() => translationDialog.open()}
           openDiarization={() => diarizationDialog.open()}
+          {openScriptSettings}
         />
         <EditTools
           {project}
@@ -164,6 +172,7 @@
     />
   </div>
   <SettingsPage
+    bind:this={settingsPage}
     {project}
     isShown={isSettingsShown}
     goBack={() => (isSettingsShown = false)}

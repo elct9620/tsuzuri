@@ -25,6 +25,7 @@ export function renderWithResourceBar<Exports extends { open: () => unknown }>(
       openTranscription: ignore,
       openTranslation: ignore,
       openDiarization: ignore,
+      openScriptSettings: ignore,
       [opener]: () => component.open(),
     },
   });

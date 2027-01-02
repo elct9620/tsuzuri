@@ -23,6 +23,7 @@ import {
   notifications,
   showNotifications,
 } from "#/testing/notifications.ts";
+import { scannedScriptOf } from "#/testing/scripts.ts";
 import { settle } from "#/testing/settle.ts";
 
 describe("MacroMenu", () => {
@@ -35,6 +36,7 @@ describe("MacroMenu", () => {
   let hasOutput: boolean;
   let calls: { command: string; args: unknown }[];
   let unfollow: () => void;
+  let settingsOpened: number;
 
   const greeting = projectOf({
     segments: [
@@ -43,14 +45,12 @@ describe("MacroMenu", () => {
     ],
   });
   let project: ProjectView;
-  const interview: ScannedScript = {
-    name: "interview.rb",
+  const interview = scannedScriptOf({
     registrations: [
       { kind: "macro", id: "merge_runs", label: "合併連續發言" },
       { kind: "export-format", id: "tsv", label: "TSV", extension: "tsv" },
     ],
-    failure: null,
-  };
+  });
 
   const sent = (command: string) =>
     calls.find((call) => call.command === command)?.args;
@@ -60,6 +60,7 @@ describe("MacroMenu", () => {
   async function show(): Promise<void> {
     renderFollowingProject(MacroMenu, feed, {
       context: pageContext(feed, session, run),
+      props: { openScriptSettings: () => (settingsOpened += 1) },
     });
     await emit("project-changed");
     await settle();
@@ -69,6 +70,7 @@ describe("MacroMenu", () => {
     project = greeting;
     scripts = [interview];
     calls = [];
+    settingsOpened = 0;
     macroFailure = null;
     hasOutput = false;
     mockIPC(
@@ -108,6 +110,49 @@ describe("MacroMenu", () => {
     expect(item.textContent).toBe("合併連續發言interview.rb");
   });
 
+  // @behavior SR-135
+  it("tells a Project's Script from the user's own of the same name", async () => {
+    scripts = [
+      interview,
+      { ...interview, file: { origin: "project", name: "interview.rb" } },
+    ];
+    await show();
+    const items = screen.getAllByRole("button", {
+      hidden: true,
+      name: /合併連續發言/,
+    });
+
+    items[1].click();
+    await settle();
+
+    expect([items.map((item) => item.textContent), sent("run_macro")]).toEqual([
+      ["合併連續發言interview.rb", "合併連續發言interview.rb（專案）"],
+      {
+        script: { origin: "project", name: "interview.rb" },
+        id: "merge_runs",
+        checkedSegments: [],
+      },
+    ]);
+  });
+
+  // @behavior SR-149
+  it("tells how many of the Project's Scripts are to be trusted, and opens where", async () => {
+    const untrustedScripts = ["a.rb", "b.rb"].map((name) =>
+      scannedScriptOf({
+        file: { origin: "project", name },
+        is_trusted: false,
+      }),
+    );
+    scripts = untrustedScripts;
+    await show();
+
+    screen
+      .getByRole("button", { hidden: true, name: "2 個專案腳本待信任" })
+      .click();
+
+    expect([macrosButton() !== null, settingsOpened]).toEqual([true, 1]);
+  });
+
   // @behavior SR-034
   it("stays out of the way while no Script registers a Macro", async () => {
     scripts = [{ ...interview, registrations: [interview.registrations[1]] }];
@@ -126,7 +171,11 @@ describe("MacroMenu", () => {
     await settle();
 
     expect([sent("run_macro"), session.checkedIndexes]).toEqual([
-      { script: "interview.rb", id: "merge_runs", checkedSegments: [1] },
+      {
+        script: { origin: "user", name: "interview.rb" },
+        id: "merge_runs",
+        checkedSegments: [1],
+      },
       [],
     ]);
   });
@@ -169,7 +218,10 @@ describe("MacroMenu", () => {
 
     expect([titles, sent("open_script_output")]).toEqual([
       ["interview.rb 有輸出"],
-      { directory: project.directory, script: "interview.rb" },
+      {
+        directory: project.directory,
+        script: { origin: "user", name: "interview.rb" },
+      },
     ]);
   });
 
@@ -226,6 +278,18 @@ describe("MacroMenu", () => {
     expect(macrosButton()).not.toBeNull();
   });
 
+  // @behavior SR-144
+  it("reads the Scripts again once another Project opens", async () => {
+    await show();
+    scripts = [];
+    project = { ...greeting, directory: "/lectures" };
+
+    await emit("project-changed");
+    await settle();
+
+    expect(macrosButton()).toBeNull();
+  });
+
   // @behavior SR-042
   it("shows a Macro a scan elsewhere found", async () => {
     scripts = [];
@@ -253,8 +317,6 @@ describe("MacroMenu", () => {
     macrosButton()!.focus();
     await settle();
 
-    expect(
-      calls.filter(({ command }) => command === "scan_scripts"),
-    ).toHaveLength(2);
+    expect(macrosButton()).toBeNull();
   });
 });

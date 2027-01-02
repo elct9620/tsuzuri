@@ -94,6 +94,9 @@ const en = {
     failed: "The script did not finish",
     cancelled: "The script was cancelled",
     unscanned: "Scripts not read",
+    untrusted_one: "{{count}} project script to trust",
+    untrusted: "{{count}} project scripts to trust",
+    ofProject: "{{name}} (project)",
     printed: "{{script}} printed output",
     openOutput: "Open output",
     outputNotOpened: "Script output not opened",
@@ -364,9 +367,18 @@ const en = {
     logs: "Log",
     scripts: "Scripts",
     scriptsHelp:
-      "Ruby files in this folder add Macros and Export Formats; a script that does not load is marked red with the reason. What a script prints with p, print or puts is in the project folder, under .tsuzuri/logs",
+      "Ruby files in this folder add Macros and Export Formats; a script that does not load is marked red with the reason. A project can carry scripts too, under .tsuzuri/scripts in its folder, which load only once you trust them. What a script prints with p, print or puts is in the project folder, under .tsuzuri/logs",
     script: "Script",
     scriptProvides: "Provides",
+    scriptTrust: "Trust",
+    scriptTrusted: "Trusted",
+    scriptUnloaded: "Loads once trusted",
+    scriptTrustHelp:
+      "Once trusted, the macros and export formats of this content are in the menus. When it changes, it has to be trusted again.",
+    viewScript: "View",
+    trustScript: "Trust",
+    scriptNotRead: "Script content not read",
+    scriptNotTrusted: "Script not trusted",
     scriptRegistrations: "{{macros}} macros, {{formats}} export formats",
     noScripts: "No scripts in the folder yet",
     openScripts: "Open folder",
@@ -628,6 +640,8 @@ const en = {
       "Segment {{position}} the script returned starts before the one before it; nothing was written",
     scriptUnheldLanguage:
       "The script returned text in {{language}}, which this resource has no subtitle in; nothing was written",
+    scriptUntrusted:
+      "{{script}} is not trusted, or has changed since it was; trust it under Scripts in the settings first",
     scriptMacroNotFound: "No script registers the macro {{id}}",
     scriptAmbiguousMacro:
       "More than one script registers the macro {{id}}: {{scripts}}",

@@ -15,6 +15,7 @@ What a Script reads of the Current Resource and which Scripts Tsuzuri loads, so 
 - `src/components/TaskProgress.test.ts`
 - `src/components/ExportMenu.test.ts`
 - `src/components/settings/general/Scripts.test.ts`
+- `src/page.test.ts`
 
 ## `SR-001` Giving a Script each Segment's text in every Language
 
@@ -298,8 +299,8 @@ Nobody waits on a scan to cancel it, so a Script that hangs is stopped and marke
 
 | Step | Statement |
 | --- | --- |
-| Given | the Script name `../settings.json` |
-| When | a Macro of it is asked to run |
+| Given | the Script names `../settings.json`, `a/b.rb` and `/bin/a.rb`, of the user's own or of the Project |
+| When | a Macro of one is asked to run |
 | Then | it is refused before anything runs |
 
 ## `SR-033` Listing each Macro beside the Script it is in
@@ -1044,9 +1045,9 @@ A Script someone else adds later cannot change what a Script does with its own M
 
 | Step | Statement |
 | --- | --- |
-| Given | `a.rb` and `b.rb` both registering the Macro `shorten`, and `lines.rb` registering `lines` as an Export Format |
+| Given | the user's `a.rb` and the Project's `a.rb` both registering the Macro `shorten`, and `lines.rb` registering `lines` as an Export Format |
 | When | a Macro of `main.rb` runs `shorten`, then `lines` |
-| Then | the calls raise `Tsuzuri::Error` reading `ambiguous-macro`, naming `a.rb` and `b.rb`, and `macro-not-found`, and the subtitle stays as it was |
+| Then | the calls raise `Tsuzuri::Error` reading `ambiguous-macro`, naming both by origin and file name, and `macro-not-found`, and the subtitle stays as it was |
 
 ## `SR-116` Refusing to run a Macro that waits for the one asking
 
@@ -1116,9 +1117,9 @@ The Notification opens one file, so all that a run prints is in it, in the order
 
 | Step | Statement |
 | --- | --- |
-| Given | a Macro refused as `ambiguous-macro`, `shorten` being registered by `a.rb` and `b.rb` |
+| Given | a Macro refused as `ambiguous-macro`, `shorten` being registered by the user's `lab.rb` and the Project's `lab.rb` |
 | When | the failure is shown |
-| Then | it names `shorten` and both Scripts |
+| Then | it names `shorten`, `lab.rb` and `lab.rb（專案）` |
 
 ## `SR-124` Saving in an Export Format from a Macro
 
@@ -1193,3 +1194,171 @@ It holds no rule of its own: it runs one example and saves in another, so each s
 | Given | `examples/scripts/export_interview_transcript.rb` beside `transcribe_interview.rb` and `transcript.rb`, and a media file with no subtitle in which two Speakers are heard |
 | When | its Macro runs, and the user picks a path |
 | Then | the file holds the translated subtitle under each Speaker's turn |
+
+## `SR-132` Listing the user's own Scripts before the Project's
+
+| Step | Statement |
+| --- | --- |
+| Given | `b.rb` in the user's Scripts folder, and `a.rb`, `b.rb`, `c.txt` and a folder `tools.rb` in the Project's |
+| When | the Scripts are listed |
+| Then | they are the user's `b.rb`, then the Project's `a.rb` and `b.rb` |
+
+## `SR-133` Keeping what Scripts of one name print apart
+
+The user's own Scripts and the Project's may share a file name, and a run starts over only its own output.
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `lab.rb` and the Project's `lab.rb` |
+| When | each prints as it runs |
+| Then | the first prints to `.tsuzuri/logs/lab.rb.log` and the second to `.tsuzuri/logs/lab.rb.project.log` |
+
+## `SR-134` Running a Macro of a Script of the same name
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `main.rb`, whose Macro runs `shorten`, and the Project's `main.rb` registering `shorten`, which keeps the first Segment of two |
+| When | the Macro of the user's `main.rb` runs |
+| Then | the subtitle holds that one Segment |
+
+## `SR-135` Telling a Project's Script from the user's own in a menu
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `interview.rb` and the Project's `interview.rb`, both registering the Macro labelled `合併連續發言` |
+| When | the second item of the Macros menu is chosen |
+| Then | the items stand beside `interview.rb` and `interview.rb（專案）`, and the Project's runs |
+
+## `SR-136` Loading a Script as it was read
+
+Another program, such as a file sync, may write over a Script at any moment. What Tsuzuri checked is what runs, so the script Step loads a copy of it rather than the file.
+
+| Step | Statement |
+| --- | --- |
+| Given | `a.rb` registering the Macro `a`, written over to register `b` just as its script Step starts |
+| When | the Scripts are scanned, then scanned again |
+| Then | the first scan offers `a` and the second offers `b` |
+
+## `SR-137` Loading a Project's Script only once it is trusted
+
+Loading a Script runs its top level, and whoever shared the Project may have written it.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, never trusted |
+| When | the Scripts are scanned, `lab.rb` is trusted, and they are scanned again |
+| Then | the first scan lists it as untrusted and starts no script Step, and the second offers what it registers |
+
+## `SR-138` Trusting a Project's Script no longer once it changes
+
+What was trusted is what the file held, as `direnv allow` does, so a change by someone else never runs unseen.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, trusted and scanned |
+| When | it is changed and scanned, then changed back and scanned |
+| Then | the first scan lists it as untrusted and starts no script Step, and the second offers what it registers |
+
+## `SR-139` Offering only the Scripts of the open Project
+
+| Step | Statement |
+| --- | --- |
+| Given | the trusted `lab.rb` of one Project, scanned |
+| When | the Scripts are scanned with another Project open |
+| Then | none of the first Project's is offered or found by a Macro |
+
+## `SR-140` Refusing to run a Project's Script changed since the scan
+
+A menu may still show what the last scan found.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, trusted and scanned, then changed |
+| When | its Macro is run |
+| Then | it fails as `untrusted-script` naming it, and the subtitle stays as it was |
+
+## `SR-141` Refusing what a Macro asks of a Project's Script changed since the scan
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `main.rb`, whose Macro runs the Macro of the Project's `lab.rb` and exports in the Export Format of its `list.rb`, both changed since they were trusted and scanned |
+| When | that Macro runs |
+| Then | each call raises `Tsuzuri::Error` reading `untrusted-script` and naming the Script, no save dialog opens, and the subtitle stays as it was |
+
+## `SR-142` Running what was trusted though the file changes as it starts
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's trusted `lab.rb`, whose Macro keeps the first Segment of two, written over to remove both just as its script Step starts |
+| When | the Macro runs |
+| Then | the subtitle holds that one Segment |
+
+## `SR-143` Keeping which Scripts are trusted across launches
+
+| Step | Statement |
+| --- | --- |
+| Given | two Scripts trusted one after the other |
+| When | the Trusted Scripts are read as the app starts again |
+| Then | both are trusted, and no other is |
+
+## `SR-144` Reading the Scripts again once another Project opens
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macros menu listing a Project's Macro |
+| When | another Project without one opens |
+| Then | the menu lists it no more |
+
+## `SR-145` Saying where to trust a Script that did not run
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro refused as `untrusted-script`, naming the Project's `lab.rb` |
+| When | the failure is shown |
+| Then | it names `lab.rb（專案）` and points to the Scripts section of the settings |
+
+## `SR-146` Reading what a Script holds
+
+What the user reads and what they trust are told by one digest.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, holding `p 1` and never trusted |
+| When | its content is asked for |
+| Then | it is that text with its SHA-256, untrusted, and nothing of it runs |
+
+## `SR-147` Trusting a Project's Script from the settings
+
+| Step | Statement |
+| --- | --- |
+| Given | the untrusted `lab.rb` of the Project in the settings' list of Scripts |
+| When | its Trust button is pressed |
+| Then | the digest the list was made with is trusted, and the list shows `lab.rb` trusted with what it registers |
+
+## `SR-148` Reading a Project's Script before trusting it
+
+The file may change while the user reads it, so what is trusted is what the dialog shows.
+
+| Step | Statement |
+| --- | --- |
+| Given | the untrusted `lab.rb` of the Project, changed since the list was made |
+| When | its View button is pressed, then Trust in the dialog |
+| Then | the dialog shows the text, which cannot be edited, and trusts the digest of that text |
+
+## `SR-149` Telling in the Macros menu how many Scripts are to be trusted
+
+A Script that is not trusted registers nothing yet, so without this the user would not learn that the Project carries any.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Project with two untrusted Scripts, and no Macro registered |
+| When | the Macros menu is drawn, and its item `2 個專案腳本待信任` is chosen |
+| Then | the menu is there, and the settings are asked to open |
+
+## `SR-150` Opening the settings where Scripts are trusted
+
+| Step | Statement |
+| --- | --- |
+| Given | a Project with an untrusted Script open in the editor |
+| When | the item of the Macros menu telling so is chosen |
+| Then | the settings cover the editor, showing the Scripts section |

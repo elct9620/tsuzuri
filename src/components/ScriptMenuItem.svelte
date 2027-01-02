@@ -5,7 +5,7 @@
 <script lang="ts">
   interface Props {
     label: string;
-    /** The file of the Script the item is in. */
+    /** The Script the item is in, as the user reads it. */
     script: string;
     disabled: boolean;
     choose: (item: EventTarget | null) => void;

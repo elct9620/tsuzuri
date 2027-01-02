@@ -29,6 +29,7 @@
   import { t } from "#/i18n.ts";
   import { rememberedFlag, rememberFlag } from "#/ui/choices.ts";
   import { closeMenu } from "#/ui/menu.ts";
+  import { scriptLabel } from "#/ui/scripts.ts";
   import { attempt } from "#/state/notification.svelte.ts";
   import { taskRun } from "#/state/context.ts";
   import ScriptMenuItem from "#/components/ScriptMenuItem.svelte";
@@ -171,7 +172,7 @@
   </div>
   <ul
     tabindex="-1"
-    class="menu dropdown-content z-10 w-52 rounded-box bg-base-100 shadow-md"
+    class="menu dropdown-content z-10 w-max min-w-52 rounded-box bg-base-100 shadow-md"
   >
     {#each SRT_EXPORTS as item (item.label)}
       {@render exportItem(item)}
@@ -204,10 +205,10 @@
     </li>
     {#if exportFormats.length > 0}
       <li></li>
-      {#each exportFormats as format (`${format.script}:${format.id}`)}
+      {#each exportFormats as format (`${scriptLabel(format.script)}:${format.id}`)}
         <ScriptMenuItem
           label={format.label}
-          script={format.script}
+          script={scriptLabel(format.script)}
           disabled={segments.length === 0 || run.isBusy}
           choose={(item) => saveExportFormat(format, item)}
         />

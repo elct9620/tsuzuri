@@ -1,11 +1,12 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 
+use super::library::{ScriptContentView, ScriptLibrary, SCRIPTS_DIR};
 use super::output::{clear_output, output_path};
-use super::{
-    script_path, ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry, SCRIPTS_DIR,
-};
+use super::registry::ScriptFile;
+use super::trust::TrustedScripts;
+use super::{ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry};
 use crate::diarization::commands::diarization_tools;
 use crate::failure::Failure;
 use crate::json_settings::settings_dir;
@@ -18,12 +19,14 @@ use crate::transcription::commands::transcription_tools;
 use crate::translation::commands::translation_tools;
 use crate::translation::ResidentLlama;
 
-/// What each of this machine's Scripts registers, loading again those changed since the last
-/// scan, or every one when `is_forced`.
+/// What each of the user's own Scripts and the open Project's registers, loading again those
+/// changed since the last scan, or every one when `is_forced`. A Project's Script the user does not
+/// trust is listed without loading it.
 #[tauri::command]
 #[specta::specta]
 pub async fn scan_scripts(
     app: AppHandle,
+    current: State<'_, CurrentProject>,
     processes: State<'_, Processes>,
     registry: State<'_, ScriptRegistry>,
     is_forced: bool,
@@ -31,7 +34,7 @@ pub async fn scan_scripts(
     let ports = AppPorts::new(&app, &processes);
     super::scan_and_announce(
         &app,
-        &scripts_dir(&app)?,
+        &script_library(&app, &current)?,
         &registry,
         &ports,
         &std::env::current_exe()?,
@@ -39,6 +42,25 @@ pub async fn scan_scripts(
         is_forced,
     )
     .await
+}
+
+/// What `script` holds now, for the user to read.
+#[tauri::command]
+#[specta::specta]
+pub fn script_content(
+    app: AppHandle,
+    current: State<'_, CurrentProject>,
+    script: ScriptFile,
+) -> Result<ScriptContentView, Failure> {
+    Ok(script_library(&app, &current)?.content(&script)?.view())
+}
+
+/// Trusts a Project's Script on this machine as it was when `digest` was told of it, so a change
+/// made since is not trusted unseen.
+#[tauri::command]
+#[specta::specta]
+pub fn trust_script(app: AppHandle, digest: String) -> Result<(), Failure> {
+    Ok(TrustedScripts::trust(&settings_dir(&app)?, digest)?)
 }
 
 /// Runs the Macro `id` of the Script `script` on the Current Resource, handing it the Checked
@@ -50,11 +72,11 @@ pub async fn run_macro(
     current: State<'_, CurrentProject>,
     mode_lock: State<'_, ModeLock>,
     processes: State<'_, Processes>,
-    script: String,
+    script: ScriptFile,
     id: String,
     checked_segments: Vec<usize>,
 ) -> Result<(), Failure> {
-    let script = script_path(&scripts_dir(&app)?, &script)?;
+    let library = script_library(&app, &current)?;
     let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
     clear_output(&output)?;
     let tsuzuri = std::env::current_exe()?;
@@ -63,6 +85,7 @@ pub async fn run_macro(
     let (run, phases) = begin_mode(&app, &mode_lock, &processes, MacroMode::NAME).await;
     let mode = MacroMode {
         tsuzuri: &tsuzuri,
+        library: &library,
         script: &script,
         id: &id,
         registry: app.state::<ScriptRegistry>().inner(),
@@ -88,8 +111,11 @@ pub async fn run_export_format(
     request: ExportFormatRequest,
     path: PathBuf,
 ) -> Result<(), Failure> {
-    let script = script_path(&scripts_dir(&app)?, &request.script)?;
-    let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
+    let content = script_library(&app, &current)?.trusted_content(&request.script)?;
+    let output = output_path(
+        &current.directory().ok_or(Failure::NoProject)?,
+        &request.script,
+    );
     clear_output(&output)?;
     let input = current.export_input(request.has_speakers, request.has_blank_lines)?;
     let tsuzuri = std::env::current_exe()?;
@@ -99,7 +125,7 @@ pub async fn run_export_format(
         .run_until_cancelled(super::make_export_text(
             run.ports(),
             &tsuzuri,
-            &script,
+            &content,
             &request.id,
             &input,
             &work,
@@ -123,15 +149,15 @@ pub fn export_format_path(
 /// Whether the last run of `script` in the Project at `directory` printed anything.
 #[tauri::command]
 #[specta::specta]
-pub fn has_script_output(directory: PathBuf, script: String) -> bool {
-    output_path(&directory, Path::new(&script)).is_file()
+pub fn has_script_output(directory: PathBuf, script: ScriptFile) -> bool {
+    output_path(&directory, &script).is_file()
 }
 
 /// Opens what the last run of `script` in the Project at `directory` printed.
 #[tauri::command]
 #[specta::specta]
-pub fn open_script_output(directory: PathBuf, script: String) -> Result<(), Failure> {
-    let path = output_path(&directory, Path::new(&script));
+pub fn open_script_output(directory: PathBuf, script: ScriptFile) -> Result<(), Failure> {
+    let path = output_path(&directory, &script);
     // The opener says nothing about a file that is gone.
     std::fs::metadata(&path)?;
     open_in_system(&path)?;
@@ -146,6 +172,14 @@ pub fn open_scripts_directory(app: AppHandle) -> Result<(), Failure> {
     std::fs::create_dir_all(&dir)?;
     open_in_system(&dir)?;
     Ok(())
+}
+
+/// The Scripts a scan or a run started now may use.
+fn script_library(app: &AppHandle, current: &CurrentProject) -> Result<ScriptLibrary, Failure> {
+    Ok(ScriptLibrary::load(
+        &settings_dir(app)?,
+        current.directory().as_deref(),
+    )?)
 }
 
 fn scripts_dir(app: &AppHandle) -> Result<PathBuf, Failure> {

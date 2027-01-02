@@ -1,5 +1,6 @@
 import type { Failure, ScriptFailure } from "#/ipc/failure.ts";
 import { t } from "#/i18n.ts";
+import { scriptLabel } from "#/ui/scripts.ts";
 import type { NotificationKind } from "#/state/notification.svelte.ts";
 
 /**
@@ -174,12 +175,18 @@ export function scriptFailureMessage(failure: ScriptFailure): string {
       return t("failures.scriptUnorderedTimes", { position: failure.number });
     case "unheld-language":
       return t("failures.scriptUnheldLanguage", { language: failure.language });
+    case "untrusted-script":
+      return t("failures.scriptUntrusted", {
+        script: scriptLabel(failure.script),
+      });
     case "macro-not-found":
       return t("failures.scriptMacroNotFound", { id: failure.id });
     case "ambiguous-macro":
       return t("failures.scriptAmbiguousMacro", {
         id: failure.id,
-        scripts: failure.scripts.join(t("failures.listSeparator")),
+        scripts: failure.scripts
+          .map(scriptLabel)
+          .join(t("failures.listSeparator")),
       });
     case "circular-macro-run":
       return t("failures.scriptCircularMacroRun", { id: failure.id });
@@ -188,7 +195,9 @@ export function scriptFailureMessage(failure: ScriptFailure): string {
     case "ambiguous-export-format":
       return t("failures.scriptAmbiguousExportFormat", {
         id: failure.id,
-        scripts: failure.scripts.join(t("failures.listSeparator")),
+        scripts: failure.scripts
+          .map(scriptLabel)
+          .join(t("failures.listSeparator")),
       });
   }
 }

@@ -30,15 +30,23 @@ export const commands = {
 	transcribe: (overwrite: boolean, scope: TranscriptionScope) => __TAURI_INVOKE<Transcription>("transcribe", { overwrite, scope }),
 	diarize: () => __TAURI_INVOKE<Diarization>("diarize"),
 	/**
-	 *  What each of this machine's Scripts registers, loading again those changed since the last
-	 *  scan, or every one when `is_forced`.
+	 *  What each of the user's own Scripts and the open Project's registers, loading again those
+	 *  changed since the last scan, or every one when `is_forced`. A Project's Script the user does not
+	 *  trust is listed without loading it.
 	 */
 	scanScripts: (isForced: boolean) => __TAURI_INVOKE<ScannedScript[]>("scan_scripts", { isForced }),
+	/**  What `script` holds now, for the user to read. */
+	scriptContent: (script: ScriptFile) => __TAURI_INVOKE<ScriptContentView>("script_content", { script }),
+	/**
+	 *  Trusts a Project's Script on this machine as it was when `digest` was told of it, so a change
+	 *  made since is not trusted unseen.
+	 */
+	trustScript: (digest: string) => __TAURI_INVOKE<null>("trust_script", { digest }),
 	/**
 	 *  Runs the Macro `id` of the Script `script` on the Current Resource, handing it the Checked
 	 *  Segments at `checked_segments`.
 	 */
-	runMacro: (script: string, id: string, checkedSegments: number[]) => __TAURI_INVOKE<null>("run_macro", { script, id, checkedSegments }),
+	runMacro: (script: ScriptFile, id: string, checkedSegments: number[]) => __TAURI_INVOKE<null>("run_macro", { script, id, checkedSegments }),
 	/**  Writes to `path` the text the Export Format `request` names makes of the Current Resource. */
 	runExportFormat: (request: ExportFormatRequest, path: string) => __TAURI_INVOKE<null>("run_export_format", { request, path }),
 	/**
@@ -47,9 +55,9 @@ export const commands = {
 	 */
 	exportFormatPath: (extension: string) => __TAURI_INVOKE<string>("export_format_path", { extension }),
 	/**  Whether the last run of `script` in the Project at `directory` printed anything. */
-	hasScriptOutput: (directory: string, script: string) => __TAURI_INVOKE<boolean>("has_script_output", { directory, script }),
+	hasScriptOutput: (directory: string, script: ScriptFile) => __TAURI_INVOKE<boolean>("has_script_output", { directory, script }),
 	/**  Opens what the last run of `script` in the Project at `directory` printed. */
-	openScriptOutput: (directory: string, script: string) => __TAURI_INVOKE<null>("open_script_output", { directory, script }),
+	openScriptOutput: (directory: string, script: ScriptFile) => __TAURI_INVOKE<null>("open_script_output", { directory, script }),
 	/**  Opens this machine's Scripts folder, made first when it is not there yet. */
 	openScriptsDirectory: () => __TAURI_INVOKE<null>("open_scripts_directory"),
 	transcriptionSettings: () => __TAURI_INVOKE<TranscriptionSettings>("transcription_settings"),
@@ -315,11 +323,11 @@ export type DownloadProgress = {
 export type EditCommand = "undo" | "redo" | "select-all" | "clean-simplified";
 
 /**
- *  Which Export Format to run, by the Script file it is in and its id, with the Export menu's
+ *  Which Export Format to run, by the Script it is in and its id, with the Export menu's
  *  choices of Speakers and blank lines.
  */
 export type ExportFormatRequest = {
-	script: string,
+	script: ScriptFile,
 	id: string,
 	has_speakers: boolean,
 	has_blank_lines: boolean,
@@ -725,12 +733,24 @@ export type RunningMode =
  */
 { mode: "translation"; language: Language; indexes: number[] | null };
 
-/**  One Script found among this machine's, with what it registers or why it does not load. */
+/**
+ *  One Script found in the library, with what it registers or why it does not load, neither of which
+ *  is known of one that is not trusted.
+ */
 export type ScannedScript = {
-	/**  Its file name, which names it in the menus and to the commands. */
-	name: string,
+	file: ScriptFile,
+	/**  The digest of what it held then, which the user trusts it by. */
+	digest: string,
+	is_trusted: boolean,
 	registrations: Registration[],
 	failure: ScriptFailure | null,
+};
+
+/**  What a Script holds, as the user reads it before trusting it by its digest. */
+export type ScriptContentView = {
+	text: string,
+	digest: string,
+	is_trusted: boolean,
 };
 
 /**  Why a Script does not load or run. */
@@ -749,10 +769,15 @@ export type ScriptFailure =
 { kind: "unordered-times"; number: number } | 
 /**  A returned text in a Language the Resource has no subtitle in. */
 { kind: "unheld-language"; language: Language } | 
+/**
+ *  A Script of the Project the user does not trust as it is now, never having done so or since
+ *  it changed.
+ */
+{ kind: "untrusted-script"; script: ScriptFile } | 
 /**  A Macro asked to run that no Script registers. */
 { kind: "macro-not-found"; id: string } | 
 /**  A Macro asked to run that the Script asking does not register and several others do. */
-{ kind: "ambiguous-macro"; id: string; scripts: string[] } | 
+{ kind: "ambiguous-macro"; id: string; scripts: ScriptFile[] } | 
 /**  A Macro asked to run by one it is itself running, directly or through others. */
 { kind: "circular-macro-run"; id: string } | 
 /**  An Export Format asked to save in that no Script registers. */
@@ -761,7 +786,24 @@ export type ScriptFailure =
  *  An Export Format asked to save in that the Script asking does not register and several
  *  others do.
  */
-{ kind: "ambiguous-export-format"; id: string; scripts: string[] };
+{ kind: "ambiguous-export-format"; id: string; scripts: ScriptFile[] };
+
+/**
+ *  Which Script, as the menus and the commands name it: two of different origins may share a file
+ *  name.
+ */
+export type ScriptFile = {
+	origin: ScriptOrigin,
+	/**  Its file name, without the folder. */
+	name: string,
+};
+
+/**  Whose a Script is, which tells the folder it is kept in. */
+export type ScriptOrigin = 
+/**  The user's own, in the app's settings on this machine. */
+"user" | 
+/**  The open Project's, which comes along with its directory. */
+"project";
 
 /**  A scan found the Scripts other than the scan before did, wherever it was asked from. */
 export type ScriptsChanged = null;

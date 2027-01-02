@@ -32,6 +32,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             transcription::commands::transcribe,
             diarization::commands::diarize,
             script::commands::scan_scripts,
+            script::commands::script_content,
+            script::commands::trust_script,
             script::commands::run_macro,
             script::commands::run_export_format,
             script::commands::export_format_path,

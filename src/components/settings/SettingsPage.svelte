@@ -97,6 +97,11 @@
 
   let backButton: HTMLButtonElement;
 
+  /** Has the settings show `section`, whichever was chosen last. */
+  export function showSection(section: Section): void {
+    shownSection = section;
+  }
+
   // Focus moves in as the settings show and back to where it was as they hide, as a modal's does.
   $effect(() => {
     if (!isShown) return;

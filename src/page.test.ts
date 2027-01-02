@@ -15,6 +15,7 @@ import { mockPageMount } from "#/testing/page.ts";
 import { projectOf, resourceOf } from "#/testing/project.ts";
 import { notificationDetail, notifications } from "#/testing/notifications.ts";
 import { notificationStack } from "#/state/notification.svelte.ts";
+import { scannedScriptOf } from "#/testing/scripts.ts";
 import { settle } from "#/testing/settle.ts";
 import { shownSectionTitles } from "#/testing/settings-page.ts";
 
@@ -145,6 +146,30 @@ describe("drawPage", () => {
       within(page).queryByRole(role, { hidden: true, name: t(name) }),
     ).not.toBeNull();
     page.remove();
+  });
+
+  // @behavior SR-150
+  it("opens the settings at the Scripts from the Macros menu", async () => {
+    const page = await drawEditorPage({
+      scan_scripts: () => [
+        scannedScriptOf({
+          file: { origin: "project", name: "lab.rb" },
+          is_trusted: false,
+        }),
+      ],
+    });
+    await settle();
+
+    within(editor(page))
+      .getByRole("button", { hidden: true, name: "1 個專案腳本待信任" })
+      .click();
+    await settle();
+
+    const settings = settingsRegion(page);
+    expect([settings.hidden, shownSectionTitles(settings)]).toEqual([
+      false,
+      [t("settings.scripts")],
+    ]);
   });
 
   it("writes the resource list", async () => {

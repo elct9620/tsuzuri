@@ -22,6 +22,21 @@ describe("failureMessage", () => {
     expect(message).toBe("腳本執行失敗：boom");
   });
 
+  // @behavior SR-145
+  it("says where to trust the Project's Script that did not run", () => {
+    const message = failureMessage({
+      code: "script",
+      failure: {
+        kind: "untrusted-script",
+        script: { origin: "project", name: "lab.rb" },
+      },
+    });
+
+    expect(message).toBe(
+      "lab.rb（專案）還沒信任，或信任後改過內容，請先到設定的「腳本」信任它",
+    );
+  });
+
   // @behavior SR-123
   it("names the Scripts that register the Macro asked to run", () => {
     const message = failureMessage({
@@ -29,12 +44,15 @@ describe("failureMessage", () => {
       failure: {
         kind: "ambiguous-macro",
         id: "shorten",
-        scripts: ["a.rb", "b.rb"],
+        scripts: [
+          { origin: "user", name: "lab.rb" },
+          { origin: "project", name: "lab.rb" },
+        ],
       },
     });
 
     expect(message).toBe(
-      "a.rb、b.rb 都註冊了巨集 shorten，無法決定要執行哪一個",
+      "lab.rb、lab.rb（專案） 都註冊了巨集 shorten，無法決定要執行哪一個",
     );
   });
 });

@@ -320,6 +320,8 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | — | `script` | 應用 | 掃描、巨集與匯出格式的用例 |
 | `script/` | `snapshot` | 領域 | 快照與段落的轉換 |
 | `script/` | `registry` | 領域 | 註冊的項目、API 版本 |
+| `script/` | `library` | 轉接 | 腳本資料夾與檔案內容 |
+| `script/` | `trust` | 轉接 | 信任過的腳本 |
 | `script/` | `exchange` | 轉接 | 巨集與 App 來回的檔案 |
 | `script/` | `interpreter` | 轉接 | mruby 與 prelude |
 | `script/` | `output` | 轉接 | 腳本輸出的檔案 |
@@ -726,7 +728,7 @@ feed 與 session 建好後，頁面才以 `mount` 的 context 拿到兩者。`Ed
 | 整體的 `Transcription`、`Translation` | 整體的轉錄、翻譯設定 |
 | `Components` | 元件的狀態、指定與還原 |
 | `Logs` | log 目錄與除錯紀錄 |
-| `Scripts` | 腳本清單與載入失敗的原因 |
+| `Scripts`、`ScriptContentDialog` | 腳本清單、失敗原因、查看與信任 |
 | `InterfaceLanguage` | 偏好的介面語言 |
 | `Preferences` | 偏好的換段設定 |
 | `GlossaryDialog` | 詞彙表 modal |

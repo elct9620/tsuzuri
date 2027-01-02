@@ -101,6 +101,8 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
     failed: "腳本沒有完成",
     cancelled: "腳本已取消",
     unscanned: "沒有讀到腳本",
+    untrusted: "{{count}} 個專案腳本待信任",
+    ofProject: "{{name}}（專案）",
     printed: "{{script}} 有輸出",
     openOutput: "開啟輸出",
     outputNotOpened: "沒有開啟腳本輸出",
@@ -357,9 +359,18 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
     logs: "日誌",
     scripts: "腳本",
     scriptsHelp:
-      "這個資料夾裡的 Ruby 檔會加上巨集與匯出格式；載入失敗的腳本以紅字標出原因。腳本用 p、print 或 puts 印出的內容，寫在專案資料夾的 .tsuzuri/logs",
+      "這個資料夾裡的 Ruby 檔會加上巨集與匯出格式；載入失敗的腳本以紅字標出原因。專案也可以帶腳本，放在專案資料夾的 .tsuzuri/scripts，信任後才會載入。腳本用 p、print 或 puts 印出的內容，寫在專案資料夾的 .tsuzuri/logs",
     script: "腳本",
     scriptProvides: "提供",
+    scriptTrust: "信任",
+    scriptTrusted: "已信任",
+    scriptUnloaded: "信任後才會載入",
+    scriptTrustHelp:
+      "信任之後，這份內容的巨集與匯出格式就能在選單使用。內容改過時要再信任一次。",
+    viewScript: "查看",
+    trustScript: "信任",
+    scriptNotRead: "沒有讀到腳本的內容",
+    scriptNotTrusted: "沒有信任腳本",
     scriptRegistrations: "{{macros}} 個巨集、{{formats}} 個匯出格式",
     noScripts: "資料夾裡還沒有腳本",
     openScripts: "開啟資料夾",
@@ -609,6 +620,8 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
       "腳本回傳的第 {{position}} 段開始早於前一段，沒有寫入",
     scriptUnheldLanguage:
       "腳本回傳了 {{language}} 的文字，但這個資源沒有這個語言的字幕，沒有寫入",
+    scriptUntrusted:
+      "{{script}}還沒信任，或信任後改過內容，請先到設定的「腳本」信任它",
     scriptMacroNotFound: "沒有腳本註冊巨集 {{id}}",
     scriptAmbiguousMacro:
       "{{scripts}} 都註冊了巨集 {{id}}，無法決定要執行哪一個",

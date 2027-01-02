@@ -50,6 +50,7 @@ describe("ResourceBar", () => {
         openTranscription: () => {},
         openTranslation: () => {},
         openDiarization: () => {},
+        openScriptSettings: () => {},
       },
       context: pageContext(feed, new EditingSession(editingPort)),
     });

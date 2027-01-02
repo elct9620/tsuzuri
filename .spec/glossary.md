@@ -375,6 +375,10 @@ What can be undone and redone for one Resource since the Project was opened: its
 
 A Ruby file in the `scripts` folder of the app's settings that registers Export Formats and Macros, which Tsuzuri offers in its menus. Each run starts a new child process and interpreter that loads the file alone; it reads only a Snapshot and reaches no file, network or process, and Tsuzuri checks and writes what it returns. A comment `# tsuzuri-api: <major>.<minor>` at its top states the version of Tsuzuri's script API it was written for.
 
+### Script Output
+
+What a run of a Script prints with `p`, `print` or `puts`, kept in the Project's `.tsuzuri/logs/` in a file named after the Script, such as `interview.rb.log`. It may hold a subtitle's text, so it is kept apart from the log, which users attach to a report. Each run starts it over, a run that prints nothing leaves none, and a scan keeps none.
+
 ### Export Format
 
 A way of writing out the Current Resource that a Script registers with an id, a label and a file extension: it gets a Snapshot with the export options and returns the whole text, which is saved where the user chooses. Export Formats follow the built-in items in the Export menu.

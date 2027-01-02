@@ -46,16 +46,12 @@
     item: EventTarget | null,
   ): Promise<void> {
     closeMenu(item);
-    if (run.isBusy) return;
-    await run.perform(
-      "script",
-      async () => {
-        await runMacro(macro, editing.checkedIndexes);
-        // The Segments it wrote have moved, so the positions checked no longer point at them.
-        session.uncheckAll();
-      },
-      macro.label,
-    );
+    if (run.isBusy || !project) return;
+    await run.runScript(macro, project.directory, async () => {
+      await runMacro(macro, editing.checkedIndexes);
+      // The Segments it wrote have moved, so the positions checked no longer point at them.
+      session.uncheckAll();
+    });
   }
 </script>
 

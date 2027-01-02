@@ -2,8 +2,9 @@ use std::ffi::OsStr;
 use std::io;
 use std::process::Command;
 
-/// Hands a directory or a web address to the program the system opens it with:
-/// the file manager or the browser.
+/// Hands a directory, a web address or a text file to the program the system opens it with: the
+/// file manager, the browser or the text viewer. A file's extension picks its program, and may run
+/// it, so only one Tsuzuri gave the extension of a text file belongs here.
 pub fn open_in_system(target: impl AsRef<OsStr>) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     let opener = "open";

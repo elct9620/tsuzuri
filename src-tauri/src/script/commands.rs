@@ -1,7 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, State};
 
+use super::output::{clear_output, output_path};
 use super::{
     script_path, ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry, SCRIPTS_DIR,
 };
@@ -52,6 +53,8 @@ pub async fn run_macro(
     checked_segments: Vec<usize>,
 ) -> Result<(), Failure> {
     let script = script_path(&scripts_dir(&app)?, &script)?;
+    let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
+    clear_output(&output)?;
     let tsuzuri = std::env::current_exe()?;
     let work = work_directory(&app, MacroMode::NAME)?;
     let resident = app.state::<ResidentLlama>();
@@ -62,6 +65,7 @@ pub async fn run_macro(
         id: &id,
         checked_segments,
         work: &work,
+        output: &output,
         translation: &translation_tools(&app, &resident)?,
     };
     run_mode(&mode, &run, current.inner(), phases).await
@@ -79,6 +83,8 @@ pub async fn run_export_format(
     path: PathBuf,
 ) -> Result<(), Failure> {
     let script = script_path(&scripts_dir(&app)?, &request.script)?;
+    let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
+    clear_output(&output)?;
     let input = current.export_input(request.has_speakers, request.has_blank_lines)?;
     let tsuzuri = std::env::current_exe()?;
     let work = work_directory(&app, "export")?;
@@ -91,6 +97,7 @@ pub async fn run_export_format(
             &request.id,
             &input,
             &work,
+            &output,
         ))
         .await?;
     Ok(std::fs::write(&path, text)?)
@@ -105,6 +112,24 @@ pub fn export_format_path(
     extension: String,
 ) -> Result<PathBuf, Failure> {
     current.export_format_path(&extension)
+}
+
+/// Whether the last run of `script` in the Project at `directory` printed anything.
+#[tauri::command]
+#[specta::specta]
+pub fn has_script_output(directory: PathBuf, script: String) -> bool {
+    output_path(&directory, Path::new(&script)).is_file()
+}
+
+/// Opens what the last run of `script` in the Project at `directory` printed.
+#[tauri::command]
+#[specta::specta]
+pub fn open_script_output(directory: PathBuf, script: String) -> Result<(), Failure> {
+    let path = output_path(&directory, Path::new(&script));
+    // The opener says nothing about a file that is gone.
+    std::fs::metadata(&path)?;
+    open_in_system(&path)?;
+    Ok(())
 }
 
 /// Opens this machine's Scripts folder, made first when it is not there yet.

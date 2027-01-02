@@ -94,6 +94,9 @@ const en = {
     failed: "The script did not finish",
     cancelled: "The script was cancelled",
     unscanned: "Scripts not read",
+    printed: "{{script}} printed output",
+    openOutput: "Open output",
+    outputNotOpened: "Script output not opened",
   },
   diarize: {
     title: "Tell speakers apart",
@@ -361,7 +364,7 @@ const en = {
     logs: "Log",
     scripts: "Scripts",
     scriptsHelp:
-      "Ruby files in this folder add Macros and Export Formats; a script that does not load is marked red with the reason",
+      "Ruby files in this folder add Macros and Export Formats; a script that does not load is marked red with the reason. What a script prints with p, print or puts is in the project folder, under .tsuzuri/logs",
     script: "Script",
     scriptProvides: "Provides",
     scriptRegistrations: "{{macros}} macros, {{formats}} export formats",

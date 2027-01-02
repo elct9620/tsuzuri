@@ -107,6 +107,7 @@ Rust 的目錄依情境分，目錄裡的檔案依層分：情境的主檔放規
 | 範圍 | 執行 | 替身 |
 |---|---|---|
 | Rust 用例與規則 | `cargo test`，測試寫在程式旁的 `mod tests` | mock app、假元件、`fake_llama` |
+| App 執行檔 | `cargo test`，測試在 `src-tauri/tests/` | 無 |
 | 真的元件 | `cargo test -- --ignored`，需要模型與媒體檔 | 無 |
 | Webview | `pnpm test`（Vitest、happy-dom），測試在程式旁 | `mockIPC` 代替 Rust；`editor/` 以假的 port 測試 |
 | 規格 | `sumi verify` | 測試以 `@behavior` 宣告實作的情境 |
@@ -218,7 +219,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `progress.rs` 與 `Progress` 放在同一檔的 `AppHandle` 實作 | 只發兩個事件，放一起最清楚 |
 | `failure.rs` 把 `tauri::Error` 轉成 `Failure` | 統一轉換指令的錯誤 |
 | 轉錄與辨識指令請常駐 llama-server 釋放模型 | 一次只載入一個模型（`docs/design.md` 6.4） |
-| `system_opener` 直接執行系統程式 | 開啟目錄與網頁，不是元件 |
+| `system_opener` 直接執行系統程式 | 開啟目錄、網頁與文字檔，不是元件 |
 | 各情境的設定檔經 `json_settings` | 同一種讀寫 |
 | 模型下載與清單的指令直接用 `hub` | 只有傳輸，沒有規則 |
 | `current_project` 補上預設模型位置 | 專案不引用工具鏈 |
@@ -319,6 +320,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `script/` | `registry` | 領域 | 註冊的項目、API 版本 |
 | `script/` | `exchange` | 轉接 | 巨集與 App 來回的檔案 |
 | `script/` | `interpreter` | 轉接 | mruby 與 prelude |
+| `script/` | `output` | 轉接 | 腳本輸出的檔案 |
 | `script/` | `subcommand` | 介面 | `script` 子行程的入口 |
 | — | `steps` | 應用 | Step、`Mode`、`ModeRun`、轉成語音 |
 | — | `timing` | 應用 | Phase 計時 |

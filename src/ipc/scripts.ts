@@ -76,6 +76,22 @@ export function exportFormatPath(extension: string): Promise<string> {
   return commands.exportFormatPath(extension);
 }
 
+/** Whether the last run of `script` in the Project at `directory` printed anything. */
+export function hasScriptOutput(
+  directory: string,
+  script: string,
+): Promise<boolean> {
+  return commands.hasScriptOutput(directory, script);
+}
+
+/** Opens what the last run of `script` in the Project at `directory` printed with the system's text viewer. */
+export async function openScriptOutput(
+  directory: string,
+  script: string,
+): Promise<void> {
+  await commands.openScriptOutput(directory, script);
+}
+
 /** Opens this machine's Scripts folder with the system's file manager. */
 export async function openScriptsDirectory(): Promise<void> {
   await commands.openScriptsDirectory();

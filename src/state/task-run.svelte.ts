@@ -8,9 +8,19 @@ import {
   type Phase,
   type PipelineProgress,
 } from "#/ipc/progress.ts";
+import {
+  hasScriptOutput,
+  openScriptOutput,
+  type ScriptMacro,
+} from "#/ipc/scripts.ts";
 import { t } from "#/i18n.ts";
 import { failureCode } from "#/ui/failure.ts";
-import { notify, notifyFailure } from "#/state/notification.svelte.ts";
+import {
+  attempt,
+  notify,
+  notifyFailure,
+  type NotificationAction,
+} from "#/state/notification.svelte.ts";
 import { progressLine, progressSummary, type TaskKind } from "#/ui/progress.ts";
 
 /** Where each task's messages are kept: under the dialog that starts it. */
@@ -20,6 +30,21 @@ const MESSAGES_BY_TASK: Record<TaskKind, string> = {
   diarization: "diarize",
   script: "script",
 };
+
+/** Opening what `script` just printed in the Project at `directory`, or none when it printed nothing. */
+async function outputAction(
+  directory: string,
+  script: string,
+): Promise<NotificationAction | undefined> {
+  if (!(await hasScriptOutput(directory, script))) return undefined;
+  return {
+    label: t("script.openOutput"),
+    run: () =>
+      void attempt(t("script.outputNotOpened"), () =>
+        openScriptOutput(directory, script),
+      ),
+  };
+}
 
 /** The task running and how far it has come, from its first Phase reported to its end. */
 export class TaskRun {
@@ -56,12 +81,8 @@ export class TaskRun {
   }
 
   /** Runs `body` as `task`, ending the run once it has, or saying why it failed. */
-  async perform(
-    task: TaskKind,
-    body: () => Promise<void>,
-    label: string | null = null,
-  ): Promise<void> {
-    this.begin(task, label);
+  async perform(task: TaskKind, body: () => Promise<void>): Promise<void> {
+    this.begin(task);
     try {
       await body();
       this.#end();
@@ -70,13 +91,39 @@ export class TaskRun {
     }
   }
 
-  /** Ends the run, saying the task running when it failed did not finish, and why; one given up says only that. */
-  fail(error: unknown): void {
+  /**
+   * Runs `body`, a run of a Script in the Project at `directory`, as `perform` does, offering to
+   * open what the Script printed however it ended.
+   */
+  async runScript(
+    { script, label }: ScriptMacro,
+    directory: string,
+    body: () => Promise<void>,
+  ): Promise<void> {
+    this.begin("script", label);
+    try {
+      await body();
+    } catch (error) {
+      this.fail(error, await outputAction(directory, script));
+      return;
+    }
+    const action = await outputAction(directory, script);
+    this.#end();
+    if (action)
+      notify({
+        title: t("script.printed", { script }),
+        kind: "success",
+        action,
+      });
+  }
+
+  /** Ends the run, saying the task running when it failed did not finish, and why; one given up says only that. Either offers `action` when given. */
+  fail(error: unknown, action?: NotificationAction): void {
     const messages = MESSAGES_BY_TASK[this.task ?? "transcription"];
     this.#end();
     if (failureCode(error) === "mode-cancelled")
-      notify({ title: t(`${messages}.cancelled`), kind: "warning" });
-    else notifyFailure(t(`${messages}.failed`), error);
+      notify({ title: t(`${messages}.cancelled`), kind: "warning", action });
+    else notifyFailure(t(`${messages}.failed`), error, action);
   }
 
   /** Asks the running task to stop; it ends through `fail` once it has. */

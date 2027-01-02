@@ -1,7 +1,10 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fmt::Write;
+use std::ffi::CString;
+use std::fmt::Write as _;
+use std::io::Write;
 
-use beni::Mrb;
+use beni::{Ccontext, Mrb, Object};
 
 use super::exchange::{MacroAnswer, MacroRequest};
 use super::registry::{Registration, ScriptFailure};
@@ -9,21 +12,52 @@ use super::snapshot::{ExportOptions, Snapshot};
 
 const PRELUDE: &str = include_str!("prelude.rb");
 
+/// Where a Script prints, held as the interpreter's user data.
+type OutputWriter = RefCell<Box<dyn Write + Send>>;
+
 /// One Script loaded into an mruby interpreter of its own, after the script API's prelude.
 pub struct ScriptInterpreter {
     mrb: Mrb,
+    /// What an error names the Script by, before the line.
+    filename: String,
 }
 
 impl ScriptInterpreter {
-    /// Loads `source`, running its top level, which registers what it offers.
-    pub fn load(source: &str) -> Result<ScriptInterpreter, ScriptFailure> {
-        let mrb = Mrb::open().map_err(|error| ScriptFailure::Raised {
+    /// Loads `source`, the content of `filename`, running its top level, which registers what it
+    /// offers. What the Script prints, now and whenever it runs, is written to `output`.
+    pub fn load(
+        source: &str,
+        filename: &str,
+        output: impl Write + Send + 'static,
+    ) -> Result<ScriptInterpreter, ScriptFailure> {
+        let mut mrb = Mrb::open().map_err(|error| ScriptFailure::Raised {
             message: error.to_string(),
         })?;
-        let interpreter = ScriptInterpreter { mrb };
+        let output: OutputWriter = RefCell::new(Box::new(output));
+        let _ = mrb.set_user_data(output);
+        let interpreter = ScriptInterpreter {
+            mrb,
+            filename: filename.to_string(),
+        };
         interpreter.eval::<beni::Value>(PRELUDE)?;
-        interpreter.eval::<beni::Value>(source)?;
+        interpreter
+            .define_print()
+            .map_err(|error| interpreter.failure(error))?;
+        interpreter.load_script(source)?;
         Ok(interpreter)
+    }
+
+    /// Runs the top level of `source` under its filename, so an error raised in it, then or later,
+    /// tells the line.
+    fn load_script(&self, source: &str) -> Result<(), ScriptFailure> {
+        let filename = CString::new(self.filename.as_str()).expect("a filename holds no NUL");
+        let context = Ccontext::new(&self.mrb, &filename).ok_or_else(|| ScriptFailure::Raised {
+            message: "mruby has no memory left to load the Script".to_string(),
+        })?;
+        context
+            .load_nstring(source.as_bytes())
+            .map(|_| ())
+            .map_err(|error| self.failure(error))
     }
 
     /// What the Script registered, in the order it registered them.
@@ -77,24 +111,79 @@ impl ScriptInterpreter {
         ))
     }
 
-    /// What the Macro asks for once `source` has run it on, none when it ended.
+    /// What the Macro asks for once `source` has run it on, none when it ended. Asking for what
+    /// Tsuzuri cannot read, such as a time before 0, raises where the Script asked.
     fn macro_request(&self, source: &str) -> Result<Option<MacroRequest>, ScriptFailure> {
-        self.eval::<Option<String>>(source)?
-            .map(|json| {
-                serde_json::from_str(&json).map_err(|error| ScriptFailure::Raised {
-                    message: format!("a Macro asked for what Tsuzuri cannot read: {error}"),
-                })
-            })
-            .transpose()
+        let mut asked_json = self.eval::<Option<String>>(source)?;
+        while let Some(json) = asked_json {
+            match serde_json::from_str(&json) {
+                Ok(request) => return Ok(Some(request)),
+                Err(error) if error.is_data() => {
+                    asked_json = self.eval(&format!(
+                        "Tsuzuri.__resume_macro(nil, {})",
+                        ruby_string(&format!("Tsuzuri cannot read this: {error}"))
+                    ))?;
+                }
+                Err(_) => {
+                    return Err(ScriptFailure::Raised {
+                        message: "a Macro left its block without calling context".to_string(),
+                    })
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Defines `Tsuzuri.__print`, which the prelude's `p`, `print` and `puts` write through.
+    fn define_print(&self) -> Result<(), beni::Error> {
+        self.mrb.module_get(c"Tsuzuri")?.define_singleton_method(
+            &self.mrb,
+            c"__print",
+            beni::method!(print, 1),
+        )
     }
 
     fn eval<T: beni::TryConvert>(&self, source: &str) -> Result<T, ScriptFailure> {
-        self.mrb
-            .eval(source)
-            .map_err(|error| ScriptFailure::Raised {
-                message: error.message(&self.mrb),
-            })
+        self.mrb.eval(source).map_err(|error| self.failure(error))
     }
+
+    /// `error` as Ruby reports one, `<filename>:<line>: <message>`, or its message alone when no
+    /// line of the Script led to it.
+    fn failure(&self, error: beni::Error) -> ScriptFailure {
+        let message = error.message(&self.mrb);
+        ScriptFailure::Raised {
+            message: match self.line(&error) {
+                Some(line) => format!("{}:{line}: {message}", self.filename),
+                None => message,
+            },
+        }
+    }
+
+    /// The line of the Script `error` is at: where it does not parse, or the innermost one running
+    /// when it was raised, past the prelude's, which the author cannot change.
+    fn line(&self, error: &beni::Error) -> Option<u32> {
+        if let beni::Error::Syntax(message) = error {
+            return Some(message.line().into()).filter(|line| *line > 0);
+        }
+        error.backtrace(&self.mrb).iter().find_map(|frame| {
+            let location = frame.strip_prefix(&self.filename)?.strip_prefix(':')?;
+            location.split(':').next()?.parse().ok()
+        })
+    }
+}
+
+/// Writes `text` to the output of the Script running in `mrb`, raising in it when that fails.
+fn print(mrb: &Mrb, _tsuzuri: beni::Value, text: String) -> Result<(), beni::Error> {
+    let output = mrb
+        .user_data::<OutputWriter>()
+        .expect("loading a Script sets where it prints");
+    output
+        .borrow_mut()
+        .write_all(text.as_bytes())
+        .map_err(|error| {
+            let message = format!("cannot write what the Script prints: {error}");
+            beni::Error::new(mrb, mrb.exception_standard_error(), &message)
+        })
 }
 
 /// `text` as a single-quoted Ruby literal, where only `\` and `'` are escaped.
@@ -149,6 +238,8 @@ fn ruby_options(options: &ExportOptions) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
     use crate::language::Language;
     use crate::script::snapshot::SnapshotSegment;
@@ -171,8 +262,13 @@ mod tests {
         }
     }
 
+    /// The Script of `source`, whose output goes nowhere.
+    fn load(source: &str) -> Result<ScriptInterpreter, ScriptFailure> {
+        ScriptInterpreter::load(source, "interview.rb", std::io::sink())
+    }
+
     fn failure_message(source: &str) -> String {
-        match ScriptInterpreter::load(source) {
+        match load(source) {
             Err(ScriptFailure::Raised { message }) => message,
             other => panic!("loaded: {:?}", other.map(|_| ())),
         }
@@ -181,7 +277,7 @@ mod tests {
     // @behavior SR-009
     #[test]
     fn offers_what_a_script_registers() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.macro :merge_runs, label: "合併連續發言" do |context| end
             Tsuzuri.format :tsv_numbered, label: "TSV", extension: "tsv" do |snapshot, options| "" end
@@ -208,7 +304,7 @@ mod tests {
     // @behavior SR-010
     #[test]
     fn writes_the_text_an_export_format_makes() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.format :numbered do |snapshot, options|
               snapshot.segments.each_with_index.map do |segment, index|
@@ -231,7 +327,7 @@ mod tests {
 
     #[test]
     fn hands_an_export_format_the_export_options() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.format :options do |snapshot, options|
               "#{options[:speakers]} #{options[:blank_lines]} #{options[:speaker_names]['Speaker 1']}"
@@ -261,7 +357,7 @@ mod tests {
     // @behavior SR-011
     #[test]
     fn stops_a_macro_at_the_segments_its_edit_returns() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.macro :merge_runs do |context|
               context.edit do |snapshot|
@@ -301,7 +397,7 @@ mod tests {
     // @behavior SR-052
     #[test]
     fn hands_the_next_edit_what_the_one_before_left() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.macro :twice do |context|
               context.edit(&:segments)
@@ -330,8 +426,7 @@ mod tests {
     /// What the Macro of `block` asks for, or how it ends, once its first request is refused.
     fn after_refusal(block: &str) -> Result<Option<MacroRequest>, ScriptFailure> {
         let interpreter =
-            ScriptInterpreter::load(&format!("Tsuzuri.macro(:refused) {{ |context| {block} }}"))
-                .unwrap();
+            load(&format!("Tsuzuri.macro(:refused) {{ |context| {block} }}")).unwrap();
         interpreter
             .start_macro("refused", &snapshot(vec![]))
             .unwrap();
@@ -348,7 +443,7 @@ mod tests {
                 "begin; context.edit(&:segments); rescue Tsuzuri::Error => e; raise \"no: #{e.message}\"; end"
             ),
             Err(ScriptFailure::Raised {
-                message: "no: unordered-times (number: 2)".to_string()
+                message: "interview.rb:1: no: unordered-times (number: 2)".to_string()
             })
         );
     }
@@ -363,7 +458,7 @@ mod tests {
 
     #[test]
     fn stops_a_macro_within_a_loop() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             "Tsuzuri.macro(:each) { |context| 2.times { [1].each { context.edit(&:segments) } } }",
         )
         .unwrap();
@@ -381,24 +476,23 @@ mod tests {
 
     #[test]
     fn refuses_a_call_from_a_fiber_of_the_scripts_own() {
-        let interpreter = ScriptInterpreter::load(
-            "Tsuzuri.macro(:own) { |context| Fiber.new { context.edit(&:segments) }.resume }",
-        )
-        .unwrap();
+        let interpreter =
+            load("Tsuzuri.macro(:own) { |context| Fiber.new { context.edit(&:segments) }.resume }")
+                .unwrap();
 
         assert_eq!(
             interpreter.start_macro("own", &snapshot(vec![])),
             Err(ScriptFailure::Raised {
-                message: "call context from the Macro's own block, not from a Fiber".to_string()
+                message:
+                    "interview.rb:1: call context from the Macro's own block, not from a Fiber"
+                        .to_string()
             })
         );
     }
 
     #[test]
     fn refuses_a_macro_that_yields_for_itself() {
-        let interpreter =
-            ScriptInterpreter::load("Tsuzuri.macro(:yields) { |context| Fiber.yield('mine') }")
-                .unwrap();
+        let interpreter = load("Tsuzuri.macro(:yields) { |context| Fiber.yield('mine') }").unwrap();
 
         assert!(interpreter
             .start_macro("yields", &snapshot(vec![]))
@@ -408,15 +502,15 @@ mod tests {
     // @behavior SR-012
     #[test]
     fn refuses_an_edit_returning_something_other_than_segments() {
-        let interpreter = ScriptInterpreter::load(
-            "Tsuzuri.macro :wrong do |context| context.edit { |snapshot| 'text' } end",
-        )
-        .unwrap();
+        let interpreter =
+            load("Tsuzuri.macro :wrong do |context| context.edit { |snapshot| 'text' } end")
+                .unwrap();
 
         assert_eq!(
             interpreter.start_macro("wrong", &snapshot(vec![])),
             Err(ScriptFailure::Raised {
-                message: "edit must return an Array of Tsuzuri::Segment or nil".to_string()
+                message: "interview.rb:1: edit must return an Array of Tsuzuri::Segment or nil"
+                    .to_string()
             })
         );
     }
@@ -429,9 +523,7 @@ mod tests {
         ScriptInterpreter,
         Result<Option<MacroRequest>, ScriptFailure>,
     ) {
-        let interpreter =
-            ScriptInterpreter::load(&format!("Tsuzuri.macro(:translate) {{ |c| {body} }}"))
-                .unwrap();
+        let interpreter = load(&format!("Tsuzuri.macro(:translate) {{ |c| {body} }}")).unwrap();
         let request = interpreter.start_macro("translate", &translated_snapshot(&["J1", "J2"]));
         (interpreter, request)
     }
@@ -472,7 +564,7 @@ mod tests {
                     segments: Some(vec![1, 0, 1])
                 })),
                 Err(ScriptFailure::Raised {
-                    message: "[0]".to_string()
+                    message: "interview.rb:1: [0]".to_string()
                 })
             )
         );
@@ -490,7 +582,7 @@ mod tests {
     fn refuses_chosen_segments_of_a_language_without_a_translation() {
         assert_eq!(
             raised_by("c.translate(to: 'en', segments: [0])"),
-            "translate with segments needs a translation into en to write into"
+            "interview.rb:1: translate with segments needs a translation into en to write into"
         );
     }
 
@@ -503,9 +595,9 @@ mod tests {
                 raised_by("c.translate(to: 'ja', segments: 0)"),
             ],
             [
-                "translate needs a Language other than the original's",
-                "translate takes segments as positions in the Snapshot",
-                "translate takes segments as positions in the Snapshot"
+                "interview.rb:1: translate needs a Language other than the original's",
+                "interview.rb:1: translate takes segments as positions in the Snapshot",
+                "interview.rb:1: translate takes segments as positions in the Snapshot"
             ]
         );
     }
@@ -514,7 +606,7 @@ mod tests {
     fn asks_for_no_translation_of_no_segments() {
         assert_eq!(
             raised_by("raise c.translate(to: 'ja', segments: []).inspect"),
-            "[]"
+            "interview.rb:1: []"
         );
     }
 
@@ -524,10 +616,164 @@ mod tests {
         assert!(message.contains("`fr`"), "{message}");
     }
 
+    /// Keeps what is written to it, for a test to read while a Script still holds it.
+    #[derive(Clone, Default)]
+    struct SharedOutput(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedOutput {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // @behavior SR-075
+    #[test]
+    fn prints_as_ruby_does_from_an_export_format() {
+        let output = SharedOutput::default();
+        let interpreter = ScriptInterpreter::load(
+            "Tsuzuri.format :print do |snapshot, options|
+               print 1, nil, '二'
+               [p, p('你好'), p(1, 2)].inspect
+             end",
+            "interview.rb",
+            output.clone(),
+        )
+        .unwrap();
+
+        let text = interpreter.format_text("print", &snapshot(vec![]), &ExportOptions::default());
+
+        let printed = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            (text, printed.as_str()),
+            (
+                Ok(r#"[nil, "你好", [1, 2]]"#.to_string()),
+                "1二\"你好\"\n1\n2\n"
+            )
+        );
+    }
+
+    // @behavior SR-078
+    #[test]
+    fn puts_each_object_on_a_line_of_its_own() {
+        let output = SharedOutput::default();
+
+        ScriptInterpreter::load(
+            "puts '你好', [1, [nil, \"二\\n\"]]; puts",
+            "interview.rb",
+            output.clone(),
+        )
+        .unwrap();
+
+        let printed = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(printed, "你好\n1\n\n二\n\n");
+    }
+
+    #[test]
+    fn raises_when_it_cannot_print() {
+        struct FullDisk;
+        impl Write for FullDisk {
+            fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let Err(ScriptFailure::Raised { message }) =
+            ScriptInterpreter::load("p 1", "interview.rb", FullDisk)
+        else {
+            panic!("printed");
+        };
+
+        assert!(
+            message.starts_with("interview.rb:1: cannot write what the Script prints"),
+            "{message}"
+        );
+    }
+
     // @behavior SR-013
     #[test]
     fn names_the_error_a_script_raises() {
-        assert_eq!(failure_message("raise 'boom'"), "boom");
+        assert_eq!(
+            failure_message("def check\n  raise 'boom'\nend\n\ncheck"),
+            "interview.rb:2: boom"
+        );
+    }
+
+    // @behavior SR-079
+    #[test]
+    fn names_the_line_a_script_does_not_parse_at() {
+        let message = failure_message("Tsuzuri.macro :a do |context|\n  context.edit {\nend\n");
+
+        assert!(
+            message.starts_with("interview.rb:3: syntax error"),
+            "{message}"
+        );
+    }
+
+    // @behavior SR-080
+    #[test]
+    fn names_the_line_a_block_fails_at_when_it_runs() {
+        let interpreter = load(
+            "def shout(text)
+               text.upcased
+             end
+
+             Tsuzuri.format :shout do |snapshot, options|
+               snapshot.segments
+                 .map { |segment| shout(segment.texts[snapshot.primary]) }
+                 .join
+             end",
+        )
+        .unwrap();
+
+        let text = interpreter.format_text(
+            "shout",
+            &snapshot(vec![segment(0, 1000, "Speaker 1", "hi")]),
+            &ExportOptions::default(),
+        );
+
+        assert_eq!(
+            text,
+            Err(ScriptFailure::Raised {
+                message: "interview.rb:2: undefined method 'upcased' for String".to_string()
+            })
+        );
+    }
+
+    // @behavior SR-081
+    #[test]
+    fn names_the_line_that_asked_for_what_tsuzuri_cannot_read() {
+        let interpreter = load(
+            "Tsuzuri.macro :early do |context|
+               context.edit(&:segments)
+               context.edit do |snapshot|
+                 snapshot.segments.map { |segment| segment.with(start_ms: -5) }
+               end
+             end",
+        )
+        .unwrap();
+        let segments = vec![segment(0, 1000, "Speaker 1", "hi")];
+        interpreter
+            .start_macro("early", &snapshot(segments.clone()))
+            .unwrap();
+
+        let Err(ScriptFailure::Raised { message }) =
+            interpreter.resume_macro(&written_answer(segments))
+        else {
+            panic!("asked for an edit");
+        };
+
+        assert!(
+            message.starts_with("interview.rb:3: Tsuzuri cannot read this: invalid value")
+                && message.contains("-5"),
+            "{message}"
+        );
     }
 
     // @behavior SR-014
@@ -544,8 +790,7 @@ mod tests {
     #[test]
     fn asks_for_nothing_when_an_edit_leaves_the_segments() {
         let interpreter =
-            ScriptInterpreter::load("Tsuzuri.macro :none do |context| context.edit { nil } end")
-                .unwrap();
+            load("Tsuzuri.macro :none do |context| context.edit { nil } end").unwrap();
 
         assert_eq!(interpreter.start_macro("none", &snapshot(vec![])), Ok(None));
     }
@@ -554,7 +799,7 @@ mod tests {
     fn refuses_an_id_registered_twice() {
         assert_eq!(
             failure_message("Tsuzuri.macro(:a) {}\nTsuzuri.format(:a) {}"),
-            ":a is registered twice"
+            "interview.rb:2: :a is registered twice"
         );
     }
 }

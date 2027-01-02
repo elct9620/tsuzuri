@@ -46,6 +46,10 @@ export const commands = {
 	 *  ending in `extension`.
 	 */
 	exportFormatPath: (extension: string) => __TAURI_INVOKE<string>("export_format_path", { extension }),
+	/**  Whether the last run of `script` in the Project at `directory` printed anything. */
+	hasScriptOutput: (directory: string, script: string) => __TAURI_INVOKE<boolean>("has_script_output", { directory, script }),
+	/**  Opens what the last run of `script` in the Project at `directory` printed. */
+	openScriptOutput: (directory: string, script: string) => __TAURI_INVOKE<null>("open_script_output", { directory, script }),
 	/**  Opens this machine's Scripts folder, made first when it is not there yet. */
 	openScriptsDirectory: () => __TAURI_INVOKE<null>("open_scripts_directory"),
 	transcriptionSettings: () => __TAURI_INVOKE<TranscriptionSettings>("transcription_settings"),

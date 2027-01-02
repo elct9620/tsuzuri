@@ -25,6 +25,7 @@ use subcommand::SCRIPT_ARGUMENT;
 pub mod commands;
 pub mod exchange;
 pub mod interpreter;
+pub mod output;
 pub mod registry;
 pub mod snapshot;
 pub mod subcommand;
@@ -257,6 +258,8 @@ pub struct MacroMode<'a> {
     pub id: &'a str,
     pub checked_segments: Vec<usize>,
     pub work: &'a Path,
+    /// Where the Script prints, which outlives `work`.
+    pub output: &'a Path,
     pub translation: &'a TranslationTools<'a>,
 }
 
@@ -318,7 +321,7 @@ impl Mode for MacroMode<'_> {
         let exchange = MacroExchange::new(self.work);
         exchange.write_snapshot(&target.snapshot)?;
         enter(ports, &mut phases, Phase::Script);
-        let args = step_args("macro", self.script, self.id, [self.work]);
+        let args = step_args("macro", self.script, self.id, [self.work, self.output]);
         let mut step = RunningStep::start(ports, SCRIPT_STEP, self.tsuzuri, &args)?;
         let mut snapshot = target.snapshot.clone();
         let mut last_refusal = None;
@@ -407,7 +410,7 @@ fn json_text(value: &serde_json::Value) -> String {
 }
 
 /// The text the Export Format `id` of `script` makes of `input`, run by `tsuzuri` through
-/// `steps` with its files in `work`.
+/// `steps` with its files in `work`, printing to `output`.
 pub async fn make_export_text(
     steps: &impl Steps,
     tsuzuri: &Path,
@@ -415,10 +418,11 @@ pub async fn make_export_text(
     id: &str,
     input: &ExportInput,
     work: &Path,
+    output: &Path,
 ) -> Result<String, Failure> {
     let _work = WorkDir::try_new(work)?;
     let input_path = work.join("input.json");
-    let output = work.join("output.txt");
+    let text_path = work.join("output.txt");
     std::fs::write(
         &input_path,
         serde_json::to_vec(input).map_err(internal_failure)?,
@@ -427,13 +431,13 @@ pub async fn make_export_text(
         steps,
         SCRIPT_STEP,
         tsuzuri,
-        &step_args("format", script, id, [&input_path, &output]),
+        &step_args("format", script, id, [&input_path, &text_path, output]),
         |_| {},
         |_| {},
     )
     .await
     .map_err(|failure| Failure::from(script_failure(failure)))?;
-    Ok(std::fs::read_to_string(&output)?)
+    Ok(std::fs::read_to_string(&text_path)?)
 }
 
 fn internal_failure(error: serde_json::Error) -> Failure {
@@ -624,7 +628,7 @@ mod tests {
                     name: "b.rb".to_string(),
                     registrations: vec![],
                     failure: Some(ScriptFailure::Raised {
-                        message: "boom".to_string()
+                        message: "b.rb:1: boom".to_string()
                     }),
                 },
             ]
@@ -784,6 +788,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            output: &dir.path().join("script.log"),
             translation: &no_translation_tools(),
         };
 
@@ -825,6 +830,7 @@ mod tests {
             id: "edit",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            output: &dir.path().join("script.log"),
             translation: &no_translation_tools(),
         };
         crate::steps::run_mode(
@@ -856,7 +862,7 @@ mod tests {
         .await;
 
         let raised = ScriptFailure::Raised {
-            message: "boom".to_string(),
+            message: "edit.rb:1: boom".to_string(),
         };
         assert_eq!(
             (result, texts_in(&dir)),
@@ -960,6 +966,7 @@ mod tests {
             id: "edit",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            output: &dir.path().join("script.log"),
             translation: &no_translation_tools(),
         };
         let cancel_once_written = async {
@@ -1072,6 +1079,7 @@ mod tests {
                 id,
                 checked_segments: vec![1],
                 work: &self.dir.path().join("work"),
+                output: &self.dir.path().join("script.log"),
                 translation: &tools,
             };
             let run = self.lock.begin(InProcessSteps::default()).await;
@@ -1155,7 +1163,7 @@ mod tests {
             .await;
 
         let raised = ScriptFailure::Raised {
-            message: "[1]".to_string(),
+            message: "translate.rb:1: [1]".to_string(),
         };
         assert_eq!(result, Err(raised.into()));
         assert_eq!(fixture.texts("ep01.ja.srt"), ["JA1", "EN:世界"]);
@@ -1180,7 +1188,7 @@ mod tests {
             .await;
 
         let raised = ScriptFailure::Raised {
-            message: "llama-request".to_string(),
+            message: "translate.rb:1: llama-request".to_string(),
         };
         assert_eq!(result, Err(raised.into()));
         assert_eq!(fixture.texts("ep01.srt"), ["你好，世界"]);
@@ -1249,6 +1257,7 @@ mod tests {
             "lines",
             &input,
             &dir.path().join("work"),
+            &dir.path().join("script.log"),
         )
         .await;
 
@@ -1310,6 +1319,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            output: &dir.path().join("script.log"),
             translation: &no_translation_tools(),
         };
 
@@ -1345,6 +1355,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![0],
             work: &dir.path().join("work"),
+            output: &dir.path().join("script.log"),
             translation: &no_translation_tools(),
         };
 
@@ -1376,6 +1387,7 @@ mod tests {
             id: "merge_runs",
             checked_segments: vec![],
             work: &dir.path().join("work"),
+            output: &dir.path().join("script.log"),
             translation: &no_translation_tools(),
         };
         crate::steps::run_mode(
@@ -1524,6 +1536,7 @@ mod tests {
             "tsv_numbered",
             &input,
             &dir.path().join("work"),
+            &dir.path().join("script.log"),
         )
         .await;
 
@@ -1552,6 +1565,7 @@ mod tests {
             "transcript",
             &input,
             &dir.path().join("work"),
+            &dir.path().join("script.log"),
         )
         .await
         .unwrap()

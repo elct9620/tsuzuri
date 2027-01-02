@@ -13,6 +13,12 @@ import { renderFollowingProject } from "#/testing/following-project.ts";
 import { pageContext } from "#/state/context.ts";
 import { TaskRun } from "#/state/task-run.svelte.ts";
 import MacroMenu from "#/components/MacroMenu.svelte";
+import {
+  notificationAction,
+  notificationDetail,
+  notifications,
+  showNotifications,
+} from "#/testing/notifications.ts";
 import { settle } from "#/testing/settle.ts";
 
 describe("MacroMenu", () => {
@@ -20,6 +26,9 @@ describe("MacroMenu", () => {
   let session: EditingSession;
   let run: TaskRun;
   let scripts: ScannedScript[];
+  /** Why the Macro fails, if it does. */
+  let macroFailure: unknown;
+  let hasOutput: boolean;
   let calls: { command: string; args: unknown }[];
   let unfollow: () => void;
 
@@ -54,12 +63,19 @@ describe("MacroMenu", () => {
   beforeEach(async () => {
     scripts = [interview];
     calls = [];
+    macroFailure = null;
+    hasOutput = false;
     mockIPC(
       (command, args) => {
         calls.push({ command, args });
         if (command === "current_project") return project;
         if (command === "scan_scripts") return scripts;
-        if (command === "run_macro") return null;
+        if (command === "run_macro") {
+          if (macroFailure) throw macroFailure;
+          return null;
+        }
+        if (command === "has_script_output") return hasOutput;
+        if (command === "open_script_output") return null;
       },
       { shouldMockEvents: true },
     );
@@ -107,6 +123,69 @@ describe("MacroMenu", () => {
       { script: "interview.rb", id: "merge_runs", checkedSegments: [1] },
       [],
     ]);
+  });
+
+  async function runMergeRuns(): Promise<void> {
+    showNotifications();
+    await show();
+    screen.getByRole("button", { hidden: true, name: /合併連續發言/ }).click();
+    await settle();
+  }
+
+  // @behavior SR-082
+  it("offers to open what a Macro printed", async () => {
+    hasOutput = true;
+    await runMergeRuns();
+    const titles = notifications();
+
+    notificationAction(0)!.click();
+    await settle();
+
+    expect([titles, sent("open_script_output")]).toEqual([
+      ["interview.rb 有輸出"],
+      { directory: project.directory, script: "interview.rb" },
+    ]);
+  });
+
+  // @behavior SR-083
+  it("offers to open what a Macro printed before it failed, under why it did", async () => {
+    hasOutput = true;
+    macroFailure = {
+      code: "script",
+      failure: { kind: "raised", message: "interview.rb:2: boom" },
+    };
+
+    await runMergeRuns();
+
+    expect([
+      notifications(),
+      notificationDetail(0),
+      notificationAction(0)?.textContent?.trim(),
+    ]).toEqual([
+      ["腳本沒有完成"],
+      "腳本執行失敗：interview.rb:2: boom",
+      "開啟輸出",
+    ]);
+  });
+
+  // @behavior SR-084
+  it("offers to open what a Macro printed before it was cancelled", async () => {
+    hasOutput = true;
+    macroFailure = { code: "mode-cancelled" };
+
+    await runMergeRuns();
+
+    expect([
+      notifications(),
+      notificationAction(0)?.textContent?.trim(),
+    ]).toEqual([["腳本已取消"], "開啟輸出"]);
+  });
+
+  // @behavior SR-085
+  it("says nothing of a Macro that printed nothing", async () => {
+    await runMergeRuns();
+
+    expect(notifications()).toEqual([]);
   });
 
   // @behavior SR-041

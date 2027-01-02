@@ -7,6 +7,7 @@ What a Script reads of the Current Resource and which Scripts Tsuzuri loads, so 
 - `src-tauri/src/script.rs`
 - `src-tauri/src/script/*.rs`
 - `src-tauri/src/project/current/tests/script_behavior.rs`
+- `src-tauri/tests/script_output.rs`
 - `src/ui/failure.test.ts`
 - `examples/scripts/*.rb`
 - `src/components/MacroMenu.test.ts`
@@ -122,13 +123,15 @@ A Macro waits at each edit until Tsuzuri has written it, so what follows starts 
 | When | it runs |
 | Then | it fails saying an edit returns an Array of `Tsuzuri::Segment` or `nil` |
 
-## `SR-013` Naming the error a Script raises
+## `SR-013` Naming the error a Script raises and its line
+
+An error reads as Ruby writes one, `<file>:<line>: <message>`, so its author goes straight to the line.
 
 | Step | Statement |
 | --- | --- |
-| Given | a Script raising `boom` at its top level |
+| Given | `interview.rb`, raising `boom` in a method on line 2 that line 5 calls |
 | When | it is loaded |
-| Then | it fails with the message `boom` |
+| Then | it fails with the message `interview.rb:2: boom` |
 
 ## `SR-014` Reaching no file from a Script
 
@@ -154,9 +157,9 @@ A Script that hangs or crashes ends only its own process, and leaves its result 
 
 | Step | Statement |
 | --- | --- |
-| Given | a Script raising `boom` at its top level |
+| Given | `broken.rb`, raising `boom` at its top level |
 | When | the app starts itself as `script scan` on it |
-| Then | it exits with 1 and writes `boom` to its error output |
+| Then | it exits with 1 and writes `broken.rb:1: boom` to its error output |
 
 ## `SR-017` Making the Snapshot of the Current Resource
 
@@ -236,7 +239,7 @@ A Script's author fixes the Script, so the message points at the Segment by its 
 | --- | --- |
 | Given | `a.rb` registering the Macro `merge_runs` and `b.rb` raising `boom` in the Scripts folder |
 | When | the Scripts are scanned |
-| Then | `a.rb` offers `merge_runs`, and `b.rb` offers nothing and fails with `boom` |
+| Then | `a.rb` offers `merge_runs`, and `b.rb` offers nothing and fails with `b.rb:1: boom` |
 
 ## `SR-026` Loading a Script again only once it changes
 
@@ -486,7 +489,7 @@ A later step can take minutes, so its failure does not throw away what the steps
 | --- | --- |
 | Given | a Resource with Segments `你好` and `世界`, and a Macro whose edit keeps the first and which then raises `boom` |
 | When | the Macro runs |
-| Then | it fails with the message `boom`, and the subtitle holds `你好` alone |
+| Then | it fails with the message `boom` and its line, and the subtitle holds `你好` alone |
 
 ## `SR-054` Undoing the edits of a Macro one at a time
 
@@ -649,3 +652,149 @@ A transcription may write no punctuation at all, and a sentence must not grow in
 | Given | ten Segments running on without punctuation, 90 characters in all |
 | When | the example Macro translating sentences runs |
 | Then | the subtitle holds two Segments, of 54 and 36 characters |
+
+## `SR-072` Keeping what a Macro prints out of what it tells the app
+
+A Macro tells Tsuzuri on its output that it asks for something, so a printed line there would be taken as a request, and logged. What it prints goes to a file in the Project it runs on, where the user finds it and no subtitle's text is mixed with the Scripts.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macro `print` of `print.rb`, printing `你好` with `print`, editing, then printing the number of Segments with `p` |
+| When | the app starts itself as `script macro` on it, naming a file in a directory not made yet |
+| Then | its output is the line `request` alone, and the file holds `你好1` |
+
+## `SR-073` Starting a Script's output over each time it runs
+
+Output left by an earlier run would read as this one's.
+
+| Step | Statement |
+| --- | --- |
+| Given | `interview.rb`, whose last run in a Project printed `1` |
+| When | it is about to run there again |
+| Then | it is to print to `.tsuzuri/logs/interview.rb.log` in the Project, which is gone until it prints |
+
+## `SR-074` Writing what a Script prints at once
+
+A Script that hangs is stopped, and what it printed until then shows where.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Script still running |
+| When | it prints `你好` |
+| Then | its output file, made only then, already holds `你好` |
+
+## `SR-075` Printing as Ruby does
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format printing `1`, `nil` and `二` with `print`, then nothing, `你好` and `1, 2` with `p` |
+| When | it runs |
+| Then | `print` writes `1二` without a line ending, and `p` writes each object inspected on its own line and returns what it was given |
+
+## `SR-076` Keeping what an Export Format prints out of its text
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format of `print.rb` printing the number of Segments with `p` and returning their text, and a Snapshot holding `你好` |
+| When | the app starts itself as `script format` on it, naming a file to print to |
+| Then | its output is empty, the text is `你好`, and the file holds `1` |
+
+## `SR-077` Leaving out what a Script prints as it is scanned
+
+A scan only reads what a Script registers, and no Project may be open to keep what its top level prints.
+
+| Step | Statement |
+| --- | --- |
+| Given | `print.rb`, printing `你好` at its top level and registering a Macro whose block prints `1` |
+| When | the app starts itself as `script scan` on it |
+| Then | its output is empty, the registrations list the Macro, and no other file is written |
+
+## `SR-078` Printing lines with `puts`
+
+`puts` is what a Ruby author reaches for first, though mruby keeps it with the I/O a Script does without.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Script calling `puts` with `你好` and the nested Array `[1, [nil, "二\n"]]`, then with nothing |
+| When | it is loaded |
+| Then | its output holds `你好`, `1`, an empty line, `二` and another empty line |
+
+## `SR-079` Naming the line a Script does not parse at
+
+| Step | Statement |
+| --- | --- |
+| Given | `interview.rb`, whose `end` on line 3 comes before a `}` |
+| When | it is loaded |
+| Then | it fails with a syntax error starting `interview.rb:3:` |
+
+## `SR-080` Naming the line a block fails at when it runs
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format of `interview.rb` calling a method whose line 2 calls `upcased`, which a String does not have |
+| When | it runs |
+| Then | it fails with `interview.rb:2:` and the undefined method |
+
+## `SR-081` Naming the line that asked for what Tsuzuri cannot read
+
+A value of the wrong kind is found only once Tsuzuri reads the request, after the call has left the Script, so the call raises it there.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro of `interview.rb` whose second edit, on line 3, returns a Segment starting at `-5` |
+| When | it runs |
+| Then | it fails with `interview.rb:3:` and the value `-5` |
+
+## `SR-082` Offering to open what a Macro printed
+
+Its file is in a directory the file managers of macOS and Linux hide, so the Notification leads there.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macro 合併連續發言 of `interview.rb`, which prints while it runs |
+| When | it ends and the user chooses 開啟輸出 |
+| Then | the Notification reads `interview.rb 有輸出`, and what it printed opens in the system's text viewer |
+
+## `SR-083` Offering what a Macro printed before it failed
+
+What it printed shows how far it came, so it is offered where the reason is read, in the one Notification that stays until closed.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro of `interview.rb`, which prints and then raises `boom` on line 2 |
+| When | it runs |
+| Then | one Notification says it did not finish and why, and offers 開啟輸出 |
+
+## `SR-084` Offering what a Macro printed before it was cancelled
+
+| Step | Statement |
+| --- | --- |
+| Given | a running Macro that has printed |
+| When | the user cancels it |
+| Then | one Notification says it was cancelled, and offers 開啟輸出 |
+
+## `SR-085` Saying nothing of a Macro that printed nothing
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro that prints nothing |
+| When | it runs and ends |
+| Then | no Notification is shown |
+
+## `SR-086` Keeping a Script's output among the Project's logs
+
+Tsuzuri hands the file to the system to open, which picks the program by its extension, so whatever a Script is called, the file is a `.log` in `.tsuzuri/logs/`.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Project at `lecture`, and Scripts named `../../run.rb` and `/bin/run.sh` |
+| When | where each prints is worked out |
+| Then | it is `run.rb.log` and `run.sh.log` in the Project's `.tsuzuri/logs/` |
+
+## `SR-087` Offering to open what an Export Format printed
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format of `interview.rb`, which prints while it runs |
+| When | its text is saved |
+| Then | the Notification reads `interview.rb 有輸出`, and offers 開啟輸出 |

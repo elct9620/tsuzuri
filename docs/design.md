@@ -131,6 +131,7 @@ CO: Today we talk about privacy
   ├── tsuzuri.config.json      ← 專案設定（2.3）
   ├── glossary.csv             ← 翻譯詞彙表（9.3）
   ├── .tsuzuri/history/        ← 產出與覆蓋前的備份（2.5），不當成資源
+  ├── .tsuzuri/logs/           ← 腳本輸出（14.10.1），不當成資源
   ├── ep01.mp4  ┐
   ├── ep01.srt  ├ 資源 ep01：媒體檔、主語言字幕、en 譯文
   ├── ep01.en.srt ┘
@@ -1686,6 +1687,55 @@ end
 
 掃描在開啟 App 與打開選單時比對 hash，只重掃有變的檔，不常駐監看。每個腳本各用一個直譯器，最上層的 `def` 才不會互相蓋掉。
 
+#### 14.10.1 腳本輸出
+
+腳本以 `p`、`print`、`puts` 印出的內容（腳本輸出）寫進專案的 `.tsuzuri/logs/`，路徑由 App 交給子行程。
+
+```
+  interview.rb  ── p, puts  ──▶  .tsuzuri/logs/interview.rb.log     started over each run
+                ── request  ──▶  stdout ──▶ App ──▶ log
+```
+
+| 比較過的去處 | 不採用的原因 |
+|---|---|
+| 子行程的 stdout | 巨集用它通知 App，會被當成請求 |
+| 子行程的 stderr | 腳本失敗時當成錯誤訊息 |
+| App 的 log | 回報問題時會附上，不該有字幕 |
+| 通知本身 | 長輸出放不下，卡住時看不到 |
+| 腳本旁的檔案 | 腳本資料夾會混進不是腳本的檔案 |
+| App 的日誌資料夾 | 使用者不容易找到 |
+
+第一次印出才建立檔案，之後立即寫入，腳本卡住時仍留著。專案寫不進時，印出會丟出錯誤。掃描時可能沒有開啟專案，所以不留輸出。
+
+#### 14.10.2 錯誤位置
+
+腳本的錯誤照 Ruby 的寫法帶檔名與行號，顯示在通知與設定的腳本清單。
+
+```
+  interview.rb:12: undefined method 'upcased' for String
+```
+
+| 錯誤 | 行號 |
+|---|---|
+| 語法錯誤 | 無法解析的那行 |
+| 執行時丟出 | 腳本裡最內層的那行 |
+| 動作的參數不對 | 呼叫動作的那行 |
+| 編輯不合規則（14.6） | 沒有，訊息指出第幾段 |
+| 載入逾時 | 沒有 |
+
+prelude 不帶檔名編譯，它的行因此不會出現。錯誤訊息經 stderr 回到 App，仍會寫進 log。
+
+#### 14.10.3 開啟輸出
+
+有輸出時，執行後的通知附「開啟輸出」，因為 macOS 與 Linux 的檔案管理員不顯示 `.tsuzuri`。
+
+| 執行結果 | 附在哪個通知 |
+|---|---|
+| 完成 | 「interview.rb 有輸出」 |
+| 失敗、取消 | 說明結果的那一則 |
+
+副檔名決定系統用什麼開啟，所以 App 自己組出路徑，只會開啟這個資料夾裡的 `.log`。
+
 ### 14.11 巨集
 
 巨集依序呼叫 Tsuzuri 的動作，每個呼叫等任務結束才返回，回傳它寫了什麼。
@@ -1783,7 +1833,7 @@ context.run(:merge_runs)                  # another macro
 | `stdlib-io` | 全部不編 |
 | `metaprog` | 只留 `compiler` |
 
-`sprintf` 寫得出 `001`，`compiler` 讓 App 能讀 `.rb` 原始程式碼。`MRB_UTF8_STRING` 讓中文逐字處理。mruby 沒有 Regexp，字串以 `String` 的方法處理。
+`sprintf` 寫得出 `001`，`compiler` 讓 App 能讀 `.rb` 原始程式碼。`MRB_UTF8_STRING` 讓中文逐字處理。mruby 沒有 Regexp，字串以 `String` 的方法處理。`puts` 在 `stdlib-io` 裡，所以由 prelude 提供（14.10.1）。
 
 ## 15 風險與待驗證
 

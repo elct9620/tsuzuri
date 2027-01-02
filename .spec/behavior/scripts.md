@@ -1237,3 +1237,81 @@ Another program, such as a file sync, may write over a Script at any moment. Wha
 | Given | `a.rb` registering the Macro `a`, written over to register `b` just as its script Step starts |
 | When | the Scripts are scanned, then scanned again |
 | Then | the first scan offers `a` and the second offers `b` |
+
+## `SR-137` Loading a Project's Script only once it is trusted
+
+Loading a Script runs its top level, and whoever shared the Project may have written it.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, never trusted |
+| When | the Scripts are scanned, `lab.rb` is trusted, and they are scanned again |
+| Then | the first scan lists it as untrusted and starts no script Step, and the second offers what it registers |
+
+## `SR-138` Trusting a Project's Script no longer once it changes
+
+What was trusted is what the file held, as `direnv allow` does, so a change by someone else never runs unseen.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, trusted and scanned |
+| When | it is changed and scanned, then changed back and scanned |
+| Then | the first scan lists it as untrusted and starts no script Step, and the second offers what it registers |
+
+## `SR-139` Offering only the Scripts of the open Project
+
+| Step | Statement |
+| --- | --- |
+| Given | the trusted `lab.rb` of one Project, scanned |
+| When | the Scripts are scanned with another Project open |
+| Then | none of the first Project's is offered or found by a Macro |
+
+## `SR-140` Refusing to run a Project's Script changed since the scan
+
+A menu may still show what the last scan found.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, trusted and scanned, then changed |
+| When | its Macro is run |
+| Then | it fails as `untrusted-script` naming it, and the subtitle stays as it was |
+
+## `SR-141` Refusing what a Macro asks of a Project's Script changed since the scan
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `main.rb`, whose Macro runs the Macro of the Project's `lab.rb` and exports in the Export Format of its `list.rb`, both changed since they were trusted and scanned |
+| When | that Macro runs |
+| Then | each call raises `Tsuzuri::Error` reading `untrusted-script` and naming the Script, no save dialog opens, and the subtitle stays as it was |
+
+## `SR-142` Running what was trusted though the file changes as it starts
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's trusted `lab.rb`, whose Macro keeps the first Segment of two, written over to remove both just as its script Step starts |
+| When | the Macro runs |
+| Then | the subtitle holds that one Segment |
+
+## `SR-143` Keeping which Scripts are trusted across launches
+
+| Step | Statement |
+| --- | --- |
+| Given | two Scripts trusted one after the other |
+| When | the Trusted Scripts are read as the app starts again |
+| Then | both are trusted, and no other is |
+
+## `SR-144` Reading the Scripts again once another Project opens
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macros menu listing a Project's Macro |
+| When | another Project without one opens |
+| Then | the menu lists it no more |
+
+## `SR-145` Saying where to trust a Script that did not run
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro refused as `untrusted-script`, naming the Project's `lab.rb` |
+| When | the failure is shown |
+| Then | it names `lab.rb（專案）` and points to the Scripts section of the settings |

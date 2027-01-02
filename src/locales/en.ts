@@ -629,6 +629,8 @@ const en = {
       "Segment {{position}} the script returned starts before the one before it; nothing was written",
     scriptUnheldLanguage:
       "The script returned text in {{language}}, which this resource has no subtitle in; nothing was written",
+    scriptUntrusted:
+      "{{script}} is not trusted, or has changed since it was; trust it under Scripts in the settings first",
     scriptMacroNotFound: "No script registers the macro {{id}}",
     scriptAmbiguousMacro:
       "More than one script registers the macro {{id}}: {{scripts}}",

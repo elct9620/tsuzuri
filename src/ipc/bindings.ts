@@ -30,10 +30,16 @@ export const commands = {
 	transcribe: (overwrite: boolean, scope: TranscriptionScope) => __TAURI_INVOKE<Transcription>("transcribe", { overwrite, scope }),
 	diarize: () => __TAURI_INVOKE<Diarization>("diarize"),
 	/**
-	 *  What each of this machine's Scripts registers, loading again those changed since the last
-	 *  scan, or every one when `is_forced`.
+	 *  What each of the user's own Scripts and the open Project's registers, loading again those
+	 *  changed since the last scan, or every one when `is_forced`. A Project's Script the user does not
+	 *  trust is listed without loading it.
 	 */
 	scanScripts: (isForced: boolean) => __TAURI_INVOKE<ScannedScript[]>("scan_scripts", { isForced }),
+	/**
+	 *  Trusts a Project's Script on this machine as it was when `digest` was told of it, so a change
+	 *  made since is not trusted unseen.
+	 */
+	trustScript: (digest: string) => __TAURI_INVOKE<null>("trust_script", { digest }),
 	/**
 	 *  Runs the Macro `id` of the Script `script` on the Current Resource, handing it the Checked
 	 *  Segments at `checked_segments`.
@@ -725,9 +731,15 @@ export type RunningMode =
  */
 { mode: "translation"; language: Language; indexes: number[] | null };
 
-/**  One Script found in the library, with what it registers or why it does not load. */
+/**
+ *  One Script found in the library, with what it registers or why it does not load, neither of which
+ *  is known of one that is not trusted.
+ */
 export type ScannedScript = {
 	file: ScriptFile,
+	/**  The digest of what it held then, which the user trusts it by. */
+	digest: string,
+	is_trusted: boolean,
 	registrations: Registration[],
 	failure: ScriptFailure | null,
 };
@@ -748,6 +760,11 @@ export type ScriptFailure =
 { kind: "unordered-times"; number: number } | 
 /**  A returned text in a Language the Resource has no subtitle in. */
 { kind: "unheld-language"; language: Language } | 
+/**
+ *  A Script of the Project the user does not trust as it is now, never having done so or since
+ *  it changed.
+ */
+{ kind: "untrusted-script"; script: ScriptFile } | 
 /**  A Macro asked to run that no Script registers. */
 { kind: "macro-not-found"; id: string } | 
 /**  A Macro asked to run that the Script asking does not register and several others do. */

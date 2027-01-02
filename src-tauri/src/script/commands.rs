@@ -5,6 +5,7 @@ use tauri::{AppHandle, Manager, State};
 use super::library::{ScriptLibrary, SCRIPTS_DIR};
 use super::output::{clear_output, output_path};
 use super::registry::ScriptFile;
+use super::trust::TrustedScripts;
 use super::{ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry};
 use crate::diarization::commands::diarization_tools;
 use crate::failure::Failure;
@@ -18,12 +19,14 @@ use crate::transcription::commands::transcription_tools;
 use crate::translation::commands::translation_tools;
 use crate::translation::ResidentLlama;
 
-/// What each of this machine's Scripts registers, loading again those changed since the last
-/// scan, or every one when `is_forced`.
+/// What each of the user's own Scripts and the open Project's registers, loading again those
+/// changed since the last scan, or every one when `is_forced`. A Project's Script the user does not
+/// trust is listed without loading it.
 #[tauri::command]
 #[specta::specta]
 pub async fn scan_scripts(
     app: AppHandle,
+    current: State<'_, CurrentProject>,
     processes: State<'_, Processes>,
     registry: State<'_, ScriptRegistry>,
     is_forced: bool,
@@ -31,7 +34,7 @@ pub async fn scan_scripts(
     let ports = AppPorts::new(&app, &processes);
     super::scan_and_announce(
         &app,
-        &script_library(&app)?,
+        &script_library(&app, &current)?,
         &registry,
         &ports,
         &std::env::current_exe()?,
@@ -39,6 +42,14 @@ pub async fn scan_scripts(
         is_forced,
     )
     .await
+}
+
+/// Trusts a Project's Script on this machine as it was when `digest` was told of it, so a change
+/// made since is not trusted unseen.
+#[tauri::command]
+#[specta::specta]
+pub fn trust_script(app: AppHandle, digest: String) -> Result<(), Failure> {
+    Ok(TrustedScripts::trust(&settings_dir(&app)?, digest)?)
 }
 
 /// Runs the Macro `id` of the Script `script` on the Current Resource, handing it the Checked
@@ -54,7 +65,7 @@ pub async fn run_macro(
     id: String,
     checked_segments: Vec<usize>,
 ) -> Result<(), Failure> {
-    let library = script_library(&app)?;
+    let library = script_library(&app, &current)?;
     let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
     clear_output(&output)?;
     let tsuzuri = std::env::current_exe()?;
@@ -89,7 +100,7 @@ pub async fn run_export_format(
     request: ExportFormatRequest,
     path: PathBuf,
 ) -> Result<(), Failure> {
-    let content = script_library(&app)?.content(&request.script)?;
+    let content = script_library(&app, &current)?.trusted_content(&request.script)?;
     let output = output_path(
         &current.directory().ok_or(Failure::NoProject)?,
         &request.script,
@@ -153,11 +164,11 @@ pub fn open_scripts_directory(app: AppHandle) -> Result<(), Failure> {
 }
 
 /// The Scripts a scan or a run started now may use.
-fn script_library(app: &AppHandle) -> Result<ScriptLibrary, Failure> {
-    Ok(ScriptLibrary {
-        user_dir: scripts_dir(app)?,
-        project_dir: None,
-    })
+fn script_library(app: &AppHandle, current: &CurrentProject) -> Result<ScriptLibrary, Failure> {
+    Ok(ScriptLibrary::load(
+        &settings_dir(app)?,
+        current.directory().as_deref(),
+    )?)
 }
 
 fn scripts_dir(app: &AppHandle) -> Result<PathBuf, Failure> {

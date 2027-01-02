@@ -610,6 +610,8 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
       "腳本回傳的第 {{position}} 段開始早於前一段，沒有寫入",
     scriptUnheldLanguage:
       "腳本回傳了 {{language}} 的文字，但這個資源沒有這個語言的字幕，沒有寫入",
+    scriptUntrusted:
+      "{{script}}還沒信任，或信任後改過內容，請先到設定的「腳本」信任它",
     scriptMacroNotFound: "沒有腳本註冊巨集 {{id}}",
     scriptAmbiguousMacro:
       "{{scripts}} 都註冊了巨集 {{id}}，無法決定要執行哪一個",

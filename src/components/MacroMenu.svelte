@@ -1,13 +1,13 @@
 <!--
   @component
-  The Macros menu: each Macro the Scripts register, run on the Current Resource with the
-  Checked Segments. It reads the Scripts as it appears, as it opens, as the window comes back into
-  focus, as after adding a Script in the file manager, and as a scan elsewhere finds them changed,
-  so a Script added or edited since shows as it is now; it stays out of the way while no Script
-  registers a Macro, and so cannot be opened.
+  The Macros menu: each Macro the Scripts register, run on the Current Resource with the Checked
+  Segments. It reads the Scripts as it appears, as another Project opens, as it opens, as the window
+  comes back into focus, as after adding a Script in the file manager, and as a scan elsewhere finds
+  them changed, so a Script added or edited since shows as it is now; it stays out of the way while
+  no Script registers a Macro, and so cannot be opened.
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { untrack } from "svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
 
@@ -44,7 +44,13 @@
     });
   }
 
-  onMount(readMacros);
+  const directory = $derived(project?.directory);
+
+  // Each Project has Scripts of its own.
+  $effect(() => {
+    void directory;
+    untrack(readMacros);
+  });
 
   async function start(
     macro: ScriptMacro,

@@ -1636,7 +1636,26 @@ Rust 收到新的段落後，以段落改動的規則檢查，通過才整份寫
 | 這台電腦 | 不需動作 |
 | Project | 依內容 hash 信任，改了要再信任 |
 
-信任只記在這台電腦，不寫進專案，同 `direnv allow`。目錄形式以 `main.rb` 為入口，由 Rust 讀同目錄的檔提供 `require_relative`。
+兩個資料夾可以有同名的檔案，介面在 Project 的檔名後加上「（專案）」。目錄形式以 `main.rb` 為入口，由 Rust 讀同目錄的檔提供 `require_relative`，之後再做。
+
+#### 14.7.1 信任
+
+掃描就會執行腳本的最上層，所以信任之前只列出檔名，連掃描都不做。
+
+```
+  read file ─▶ SHA-256 ─▶ trusted here? ── no ──▶ listed only, run refused
+                               └── yes ─▶ copy in the work directory ─▶ child
+```
+
+| 情況 | 結果 |
+|---|---|
+| 內容改了 | 要再信任 |
+| 改回信任過的內容 | 直接可用 |
+| Project 搬到別處 | 仍然信任 |
+| 掃描後才改 | 執行前再檢查，拒絕 |
+| 巨集呼叫它 | 一樣檢查，丟出 `Tsuzuri::Error` |
+
+信任記在這台電腦的 `trusted_scripts.json`，不寫進專案，同 `direnv allow`。hash 不含路徑，因為腳本碰不到檔案（14.3），放在哪裡都一樣。信任的是畫面上那份，之後的改動不算。
 
 ### 14.8 註冊
 

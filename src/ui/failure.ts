@@ -175,6 +175,10 @@ export function scriptFailureMessage(failure: ScriptFailure): string {
       return t("failures.scriptUnorderedTimes", { position: failure.number });
     case "unheld-language":
       return t("failures.scriptUnheldLanguage", { language: failure.language });
+    case "untrusted-script":
+      return t("failures.scriptUntrusted", {
+        script: scriptLabel(failure.script),
+      });
     case "macro-not-found":
       return t("failures.scriptMacroNotFound", { id: failure.id });
     case "ambiguous-macro":

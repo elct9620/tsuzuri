@@ -36,15 +36,20 @@ pub mod output;
 pub mod registry;
 pub mod snapshot;
 pub mod subcommand;
+pub mod trust;
 
 /// How long loading a Script to read what it registers may take; it only registers, so a Script
 /// taking longer hangs, and nobody is there to cancel a scan.
 pub const SCAN_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// One Script found in the library, with what it registers or why it does not load.
+/// One Script found in the library, with what it registers or why it does not load, neither of which
+/// is known of one that is not trusted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct ScannedScript {
     pub file: ScriptFile,
+    /// The digest of what it held then, which the user trusts it by.
+    pub digest: String,
+    pub is_trusted: bool,
     pub registrations: Vec<Registration>,
     pub failure: Option<ScriptFailure>,
 }
@@ -59,16 +64,14 @@ pub struct ExportFormatRequest {
     pub has_blank_lines: bool,
 }
 
-/// What the last scan found, by Script, with the digest of what it held then, so a
-/// Script is loaded again only once it changes.
+/// What the last scan found, by Script, so a Script is loaded again only once it changes.
 #[derive(Default)]
-pub struct ScriptRegistry(Mutex<BTreeMap<ScriptFile, (String, ScannedScript)>>);
+pub struct ScriptRegistry(Mutex<BTreeMap<ScriptFile, ScannedScript>>);
 
 impl ScriptRegistry {
     /// What the last scan found, in the order of the Scripts.
     fn found_scripts(&self) -> Vec<ScannedScript> {
-        let found = self.0.lock().unwrap();
-        found.values().map(|(_, script)| script.clone()).collect()
+        self.0.lock().unwrap().values().cloned().collect()
     }
 
     /// What `script` means by a name `is_named` tells, with the Script it is in: what it registers
@@ -82,7 +85,7 @@ impl ScriptRegistry {
         let found = self.0.lock().unwrap();
         let mut registrations: Vec<(&ScriptFile, &Registration)> = found
             .iter()
-            .filter_map(|(file, (_, scanned_script))| {
+            .filter_map(|(file, scanned_script)| {
                 let mut registrations = scanned_script.registrations.iter();
                 Some((
                     file,
@@ -145,18 +148,18 @@ pub async fn scan(
     for file in &files {
         let content = library.content(file)?;
         let known = registry.0.lock().unwrap().get(file).cloned();
+        let is_unchanged = known.as_ref().is_some_and(|script| {
+            script.digest == content.digest && script.is_trusted == content.is_trusted
+        });
         let script = match known {
-            Some((digest, script)) if digest == content.digest && !is_forced => script,
-            _ => {
-                let path = content.write_to(work)?;
-                scan_script(file, &content.text(), &path, steps, tsuzuri, work).await
-            }
+            Some(script) if is_unchanged && !is_forced => script,
+            _ => scan_script(file, content, steps, tsuzuri, work).await?,
         };
         registry
             .0
             .lock()
             .unwrap()
-            .insert(file.clone(), (content.digest, script.clone()));
+            .insert(file.clone(), script.clone());
         scanned.push(script);
     }
     let mut found = registry.0.lock().unwrap();
@@ -164,57 +167,66 @@ pub async fn scan(
     Ok(scanned)
 }
 
+/// What `file`, holding `content`, registers or why it does not load. Nothing of one that is not
+/// trusted runs, as loading a Script runs its top level.
 async fn scan_script(
     file: &ScriptFile,
+    content: ScriptContent,
+    steps: &impl Steps,
+    tsuzuri: &Path,
+    work: &Path,
+) -> Result<ScannedScript, Failure> {
+    let (registrations, failure) = if content.is_trusted {
+        let path = content.write_to(work)?;
+        match load_registrations(&content.text(), &path, steps, tsuzuri).await {
+            Ok(registrations) => (registrations, None),
+            Err(failure) => (vec![], Some(failure)),
+        }
+    } else {
+        (vec![], None)
+    };
+    Ok(ScannedScript {
+        file: file.clone(),
+        digest: content.digest,
+        is_trusted: content.is_trusted,
+        registrations,
+        failure,
+    })
+}
+
+/// What the Script of `source` registers, loaded from its copy at `path` in a Step that leaves it
+/// beside that.
+async fn load_registrations(
     source: &str,
     path: &Path,
     steps: &impl Steps,
     tsuzuri: &Path,
-    work: &Path,
-) -> ScannedScript {
-    let output = work.join(format!("{}.json", file.name));
-    let registrations = match ApiVersion::declared_in(source) {
-        Err(failure) => Err(failure),
-        Ok(declared) if !declared.is_loadable() => {
-            Err(ScriptFailure::UnsupportedApiVersion { declared })
+) -> Result<Vec<Registration>, ScriptFailure> {
+    let declared = ApiVersion::declared_in(source)?;
+    if !declared.is_loadable() {
+        return Err(ScriptFailure::UnsupportedApiVersion { declared });
+    }
+    let output = path.with_added_extension("json");
+    let args = [SCRIPT_ARGUMENT, "scan"]
+        .map(String::from)
+        .into_iter()
+        .chain([path, output.as_path()].map(|arg| arg.to_string_lossy().into_owned()))
+        .collect::<Vec<_>>();
+    let step = run_step(steps, SCRIPT_STEP, tsuzuri, &args, |_| {}, |_| {});
+    match tokio::time::timeout(SCAN_TIMEOUT, step).await {
+        Err(_) => {
+            steps.stop_started();
+            Err(ScriptFailure::TimedOut)
         }
-        Ok(_) => {
-            let args = [SCRIPT_ARGUMENT, "scan"]
-                .map(String::from)
-                .into_iter()
-                .chain([path, output.as_path()].map(|arg| arg.to_string_lossy().into_owned()))
-                .collect::<Vec<_>>();
-            match tokio::time::timeout(
-                SCAN_TIMEOUT,
-                run_step(steps, SCRIPT_STEP, tsuzuri, &args, |_| {}, |_| {}),
-            )
-            .await
-            {
-                Err(_) => {
-                    steps.stop_started();
-                    Err(ScriptFailure::TimedOut)
-                }
-                Ok(Err(failure)) => Err(script_failure(failure)),
-                Ok(Ok(())) => std::fs::read(&output)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                    .ok_or_else(|| ScriptFailure::Raised {
-                        message: "the script step wrote no registrations".to_string(),
-                    }),
-            }
+        Ok(outcome) => {
+            outcome.map_err(script_failure)?;
+            std::fs::read(&output)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .ok_or_else(|| ScriptFailure::Raised {
+                    message: "the script step wrote no registrations".to_string(),
+                })
         }
-    };
-    match registrations {
-        Ok(registrations) => ScannedScript {
-            file: file.clone(),
-            registrations,
-            failure: None,
-        },
-        Err(failure) => ScannedScript {
-            file: file.clone(),
-            registrations: vec![],
-            failure: Some(failure),
-        },
     }
 }
 
@@ -339,7 +351,7 @@ impl MacroMode<'_> {
         params: &ExportParams,
     ) -> Result<bool, Failure> {
         let (script, label, extension) = self.export_format(caller.script, &params.id)?;
-        let content = self.library.content(&script)?;
+        let content = self.library.trusted_content(&script)?;
         let (input, suggested_path) = project.macro_export_source(
             target,
             params.has_speakers,
@@ -411,7 +423,7 @@ impl MacroMode<'_> {
                 script, id, work, ..
             } = *running_macro;
             std::fs::create_dir_all(work)?;
-            let content_path = self.library.content(script)?.write_to(work)?;
+            let content_path = self.library.trusted_content(script)?.write_to(work)?;
             let exchange = MacroExchange::new(work);
             exchange.write_snapshot(snapshot)?;
             let args = step_args("macro", &content_path, id, [work, self.output]);
@@ -685,6 +697,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::library::SCRIPTS_DIR;
+    use super::trust::TrustedScripts;
     use super::*;
     use crate::model_source::ModelSource;
     use crate::project::{ProjectOptions, RunningMode};
@@ -899,22 +912,25 @@ mod tests {
         .unwrap()
     }
 
-    /// The Scripts folder of `dir`, and the one of the Project there.
+    /// The Scripts of the settings in `dir`, and those of the Project there.
     fn library_in(dir: &TempDir) -> ScriptLibrary {
-        ScriptLibrary {
-            user_dir: dir.path().join(SCRIPTS_DIR),
-            project_dir: Some(dir.path().join(".tsuzuri").join(SCRIPTS_DIR)),
-        }
+        ScriptLibrary::load(dir.path(), Some(dir.path())).unwrap()
     }
 
     /// The Script at `path`, as the user's own in a library of its folder.
     fn library_holding(path: &Path) -> (ScriptLibrary, ScriptFile) {
         let library = ScriptLibrary {
             user_dir: path.parent().unwrap().to_path_buf(),
-            project_dir: None,
+            ..ScriptLibrary::default()
         };
         let name = path.file_name().unwrap().to_str().unwrap();
         (library, ScriptFile::of_user(name))
+    }
+
+    /// Trusts what `script` of the Project at `dir` holds now, in the settings there.
+    fn trust(dir: &TempDir, script: &ScriptFile) {
+        let digest = library_in(dir).content(script).unwrap().digest;
+        TrustedScripts::trust(dir.path(), digest).unwrap();
     }
 
     /// What the Script at `path` holds now.
@@ -946,26 +962,31 @@ mod tests {
 
         let scripts = scan_dir(&dir, &ScriptRegistry::default(), &InProcessSteps::default()).await;
 
+        let merge_runs = Registration::Macro {
+            id: "merge_runs".to_string(),
+            label: "merge_runs".to_string(),
+        };
+        let boom = ScriptFailure::Raised {
+            message: "b.rb:1: boom".to_string(),
+        };
         assert_eq!(
-            scripts,
+            findings(&scripts),
             [
-                ScannedScript {
-                    file: ScriptFile::of_user("a.rb"),
-                    registrations: vec![Registration::Macro {
-                        id: "merge_runs".to_string(),
-                        label: "merge_runs".to_string()
-                    }],
-                    failure: None,
-                },
-                ScannedScript {
-                    file: ScriptFile::of_user("b.rb"),
-                    registrations: vec![],
-                    failure: Some(ScriptFailure::Raised {
-                        message: "b.rb:1: boom".to_string()
-                    }),
-                },
+                (ScriptFile::of_user("a.rb"), vec![merge_runs], None),
+                (ScriptFile::of_user("b.rb"), vec![], Some(boom)),
             ]
         );
+    }
+
+    /// Each of `scripts` with what it registers and why it does not load.
+    fn findings(
+        scripts: &[ScannedScript],
+    ) -> Vec<(ScriptFile, Vec<Registration>, Option<ScriptFailure>)> {
+        scripts
+            .iter()
+            .cloned()
+            .map(|script| (script.file, script.registrations, script.failure))
+            .collect()
     }
 
     // @behavior SR-026
@@ -1063,6 +1084,80 @@ mod tests {
             .map(|script| script.failure.is_some())
             .collect();
         assert_eq!(have_failed, [true, false]);
+    }
+
+    /// A directory holding a Project whose `lab.rb` is `source`.
+    fn project_with(name: &str, source: &str) -> TempDir {
+        let dir = TempDir::new(name);
+        write_lab(&dir, source);
+        dir
+    }
+
+    fn write_lab(dir: &TempDir, source: &str) {
+        let scripts_dir = library_in(dir).project_dir.unwrap();
+        std::fs::create_dir_all(&scripts_dir).unwrap();
+        std::fs::write(scripts_dir.join("lab.rb"), source).unwrap();
+    }
+
+    /// Whether each of `scripts` is trusted, with how many things it registers.
+    fn trust_states(scripts: &[ScannedScript]) -> Vec<(bool, usize)> {
+        scripts
+            .iter()
+            .map(|script| (script.is_trusted, script.registrations.len()))
+            .collect()
+    }
+
+    // @behavior SR-137
+    #[tokio::test]
+    async fn loads_a_projects_script_only_once_it_is_trusted() {
+        let dir = project_with("sr-trust", "Tsuzuri.macro(:a) {}");
+        let (registry, steps) = (ScriptRegistry::default(), InProcessSteps::default());
+
+        let before = scan_dir(&dir, &registry, &steps).await;
+        let started_count = steps.started.load(Ordering::SeqCst);
+        TrustedScripts::trust(dir.path(), before[0].digest.clone()).unwrap();
+        let after = scan_dir(&dir, &registry, &steps).await;
+
+        assert_eq!(
+            (trust_states(&before), started_count, trust_states(&after)),
+            (vec![(false, 0)], 0, vec![(true, 1)])
+        );
+    }
+
+    // @behavior SR-138
+    #[tokio::test]
+    async fn trusts_a_projects_script_no_longer_once_it_changes() {
+        let dir = project_with("sr-trust-change", "Tsuzuri.macro(:a) {}");
+        let (registry, steps) = (ScriptRegistry::default(), InProcessSteps::default());
+        trust(&dir, &ScriptFile::of_project("lab.rb"));
+        let trusted_scripts = scan_dir(&dir, &registry, &steps).await;
+
+        write_lab(&dir, "Tsuzuri.macro(:b) {}");
+        let changed_scripts = scan_dir(&dir, &registry, &steps).await;
+        let started_count = steps.started.load(Ordering::SeqCst);
+        write_lab(&dir, "Tsuzuri.macro(:a) {}");
+        let restored_scripts = scan_dir(&dir, &registry, &steps).await;
+
+        assert_eq!(
+            [&trusted_scripts, &changed_scripts, &restored_scripts]
+                .map(|scripts| trust_states(scripts)),
+            [[(true, 1)], [(false, 0)], [(true, 1)]]
+        );
+        assert_eq!(started_count, 1);
+    }
+
+    // @behavior SR-139
+    #[tokio::test]
+    async fn offers_only_the_scripts_of_the_project_open_now() {
+        let dir = project_with("sr-trust-other", "Tsuzuri.macro(:a) {}");
+        trust(&dir, &ScriptFile::of_project("lab.rb"));
+        let (registry, steps) = (ScriptRegistry::default(), InProcessSteps::default());
+        scan_dir(&dir, &registry, &steps).await;
+
+        let other = TempDir::new("sr-trust-other-project");
+        scan_dir(&other, &registry, &steps).await;
+
+        assert_eq!(registry.found_scripts(), []);
     }
 
     // @behavior SR-027
@@ -1518,6 +1613,8 @@ mod tests {
         resident: ResidentLlama,
         lock: ModeLock,
         registry: ScriptRegistry,
+        /// What another program writes over a file just as the first script Step starts.
+        overwrite: Mutex<Option<(PathBuf, String)>>,
         save_dialog: FakeSaveDialog,
     }
 
@@ -1546,6 +1643,7 @@ mod tests {
                 dir,
                 lock: ModeLock::default(),
                 registry: ScriptRegistry::default(),
+                overwrite: Mutex::default(),
                 save_dialog: FakeSaveDialog::default(),
             }
         }
@@ -1566,11 +1664,12 @@ mod tests {
             scan_dir(&self.dir, &self.registry, &InProcessSteps::default()).await;
         }
 
-        /// As `add_scripts` does, to the Scripts folder of the Project.
+        /// As `add_scripts` does, to the Scripts folder of the Project, trusting each.
         async fn add_project_scripts(&self, scripts: &[(&str, &str)]) {
             std::fs::create_dir_all(self.project_script("")).unwrap();
             for (file, source) in scripts {
                 std::fs::write(self.project_script(file), source).unwrap();
+                trust(&self.dir, &ScriptFile::of_project(file));
             }
             scan_dir(&self.dir, &self.registry, &InProcessSteps::default()).await;
         }
@@ -1635,10 +1734,9 @@ mod tests {
             meanwhile: impl std::future::Future<Output = ()>,
         ) -> Result<(), Failure> {
             let (library, file) = library_holding(script);
-            let project_dir = library_in(&self.dir).project_dir;
             let library = ScriptLibrary {
-                project_dir,
-                ..library
+                user_dir: library.user_dir,
+                ..library_in(&self.dir)
             };
             self.run_file_beside(&library, &file, id, meanwhile).await
         }
@@ -1704,6 +1802,7 @@ mod tests {
             };
             let steps = InProcessSteps {
                 components: self.components.clone(),
+                overwrite: Mutex::new(self.overwrite.lock().unwrap().take()),
                 ..InProcessSteps::default()
             };
             let run = self.lock.begin(steps).await;
@@ -2273,6 +2372,87 @@ mod tests {
         fixture.add_project_scripts(&[("main.rb", SHORTEN)]).await;
 
         fixture.run_main().await.unwrap();
+
+        assert_eq!(fixture.texts("ep01.srt"), ["你好"]);
+    }
+
+    /// Writes `source` over `file`, a Script of the Project that was trusted, after the last scan.
+    fn change_since_the_scan(fixture: &TaskMacro, file: &str, source: &str) {
+        std::fs::write(fixture.project_script(file), source).unwrap();
+    }
+
+    // @behavior SR-140
+    #[tokio::test]
+    async fn refuses_to_run_a_projects_script_changed_since_the_scan() {
+        let fixture = TaskMacro::new("sr-trust-run", Replies::default());
+        fixture.add_project_scripts(&[("lab.rb", SHORTEN)]).await;
+        change_since_the_scan(
+            &fixture,
+            "lab.rb",
+            "Tsuzuri.macro(:shorten) { |c| c.edit { [] } }",
+        );
+        let script = ScriptFile::of_project("lab.rb");
+
+        let result = fixture
+            .run_file_beside(&library_in(&fixture.dir), &script, "shorten", async {})
+            .await;
+
+        assert_eq!(
+            result,
+            Err(ScriptFailure::UntrustedScript { script }.into())
+        );
+        assert_eq!(fixture.texts("ep01.srt"), ["你好", "世界"]);
+    }
+
+    // @behavior SR-141
+    #[tokio::test]
+    async fn refuses_what_a_macro_asks_of_a_projects_script_changed_since_the_scan() {
+        let main = "def refusal
+              yield
+            rescue Tsuzuri::Error => error
+              error.message
+            end
+            Tsuzuri.macro(:main) { |c| p refusal { c.run(:shorten) }, refusal { c.export(:list) } }";
+        let mut fixture = TaskMacro::with_scripts("sr-trust-ask", &[("main.rb", main)]).await;
+        fixture.save_dialog.answer = Some(Some(fixture.picked_path()));
+        let scripts = [("lab.rb", SHORTEN), ("list.rb", LIST)];
+        fixture.add_project_scripts(&scripts).await;
+        for (file, source) in scripts {
+            change_since_the_scan(&fixture, file, &format!("p :changed\n{source}"));
+        }
+
+        fixture.run_main().await.unwrap();
+
+        let refusals: Vec<String> = ["lab.rb", "list.rb"]
+            .map(|name| {
+                let script = serde_json::json!({"origin": "project", "name": name});
+                format!("untrusted-script (script: {script})")
+            })
+            .into();
+        let printed_lines: Vec<String> = fixture
+            .output()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(printed_lines, refusals);
+        assert!(fixture.save_dialog.opened.lock().unwrap().is_empty());
+        assert_eq!(fixture.texts("ep01.srt"), ["你好", "世界"]);
+    }
+
+    // @behavior SR-142
+    #[tokio::test]
+    async fn runs_what_was_trusted_though_the_file_changes_as_it_starts() {
+        let fixture = TaskMacro::new("sr-trust-overwrite", Replies::default());
+        fixture.add_project_scripts(&[("lab.rb", SHORTEN)]).await;
+        let changed_source = "Tsuzuri.macro(:shorten) { |c| c.edit { [] } }".to_string();
+        *fixture.overwrite.lock().unwrap() =
+            Some((fixture.project_script("lab.rb"), changed_source));
+        let script = ScriptFile::of_project("lab.rb");
+
+        fixture
+            .run_file_beside(&library_in(&fixture.dir), &script, "shorten", async {})
+            .await
+            .unwrap();
 
         assert_eq!(fixture.texts("ep01.srt"), ["你好"]);
     }

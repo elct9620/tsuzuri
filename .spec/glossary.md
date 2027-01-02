@@ -373,7 +373,15 @@ What can be undone and redone for one Resource since the Project was opened: its
 
 ### Script
 
-A Ruby file in the `scripts` folder of the app's settings that registers Export Formats and Macros, which Tsuzuri offers in its menus. Each run starts a new child process and interpreter that loads the file alone; it reads only a Snapshot and reaches no file, network or process, and Tsuzuri checks and writes what it returns. A comment `# tsuzuri-api: <major>.<minor>` at its top states the version of Tsuzuri's script API it was written for.
+A Ruby file that registers Export Formats and Macros, which Tsuzuri offers in its menus: the user's own, in the `scripts` folder of the app's settings, or the open Project's, in its `.tsuzuri/scripts/`, which runs only as a Trusted Script. Each run starts a new child process and interpreter that loads the file alone; it reads only a Snapshot and reaches no file, network or process, and Tsuzuri checks and writes what it returns. A comment `# tsuzuri-api: <major>.<minor>` at its top states the version of Tsuzuri's script API it was written for.
+
+### Trusted Script
+
+A Script of a Project that the user lets run on this machine, by what its file holds. Someone else may have written it, and loading a Script already runs it, so until then Tsuzuri only lists it. One whose file changes is no longer trusted, until the user trusts it again or it holds what it did before. Which are trusted is kept in the app's settings on this machine, never in the Project. The user's own Scripts need no trust.
+
+#### Rejected
+
+- `Allowed Script` - direnv allows a file, but the settings and what other editors ask call it trust.
 
 ### Script Output
 

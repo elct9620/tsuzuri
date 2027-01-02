@@ -5,28 +5,26 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { ScannedScript } from "#/ipc/scripts.ts";
 import Scripts from "#/components/settings/general/Scripts.svelte";
+import { scannedScriptOf } from "#/testing/scripts.ts";
 import { settle } from "#/testing/settle.ts";
 
 describe("Scripts", () => {
   let calls: { command: string; args: unknown }[];
 
   const scripts: ScannedScript[] = [
-    {
-      file: { origin: "user", name: "interview.rb" },
+    scannedScriptOf({
       registrations: [
         { kind: "macro", id: "merge_runs", label: "合併連續發言" },
         { kind: "export-format", id: "tsv", label: "TSV", extension: "tsv" },
       ],
-      failure: null,
-    },
-    {
+    }),
+    scannedScriptOf({
       file: { origin: "user", name: "broken.rb" },
-      registrations: [],
       failure: {
         kind: "unsupported-api-version",
         declared: { major: 2, minor: 0 },
       },
-    },
+    }),
   ];
 
   const argsOf = (command: string) =>

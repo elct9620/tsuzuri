@@ -23,6 +23,7 @@ import {
   notifications,
   showNotifications,
 } from "#/testing/notifications.ts";
+import { scannedScriptOf } from "#/testing/scripts.ts";
 import { settle } from "#/testing/settle.ts";
 
 describe("MacroMenu", () => {
@@ -43,14 +44,12 @@ describe("MacroMenu", () => {
     ],
   });
   let project: ProjectView;
-  const interview: ScannedScript = {
-    file: { origin: "user", name: "interview.rb" },
+  const interview = scannedScriptOf({
     registrations: [
       { kind: "macro", id: "merge_runs", label: "合併連續發言" },
       { kind: "export-format", id: "tsv", label: "TSV", extension: "tsv" },
     ],
-    failure: null,
-  };
+  });
 
   const sent = (command: string) =>
     calls.find((call) => call.command === command)?.args;
@@ -258,6 +257,18 @@ describe("MacroMenu", () => {
     expect(macrosButton()).not.toBeNull();
   });
 
+  // @behavior SR-144
+  it("reads the Scripts again once another Project opens", async () => {
+    await show();
+    scripts = [];
+    project = { ...greeting, directory: "/lectures" };
+
+    await emit("project-changed");
+    await settle();
+
+    expect(macrosButton()).toBeNull();
+  });
+
   // @behavior SR-042
   it("shows a Macro a scan elsewhere found", async () => {
     scripts = [];
@@ -285,8 +296,6 @@ describe("MacroMenu", () => {
     macrosButton()!.focus();
     await settle();
 
-    expect(
-      calls.filter(({ command }) => command === "scan_scripts"),
-    ).toHaveLength(2);
+    expect(macrosButton()).toBeNull();
   });
 });

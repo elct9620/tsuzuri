@@ -17,6 +17,7 @@ import {
   notifications,
   showNotifications,
 } from "#/testing/notifications.ts";
+import { scannedScriptOf } from "#/testing/scripts.ts";
 import { settle } from "#/testing/settle.ts";
 
 describe("ExportMenu", () => {
@@ -107,8 +108,7 @@ describe("ExportMenu", () => {
   // @behavior SR-036
   it("saves the text of an Export Format with the Plain Text choices", async () => {
     scripts = [
-      {
-        file: { origin: "user", name: "interview.rb" },
+      scannedScriptOf({
         registrations: [
           {
             kind: "export-format",
@@ -117,8 +117,7 @@ describe("ExportMenu", () => {
             extension: "tsv",
           },
         ],
-        failure: null,
-      },
+      }),
     ];
     await show(translatedProject);
     turnOff("段落之間加入空行");
@@ -152,8 +151,7 @@ describe("ExportMenu", () => {
   it("offers to open what an Export Format printed", async () => {
     showNotifications();
     scripts = [
-      {
-        file: { origin: "user", name: "interview.rb" },
+      scannedScriptOf({
         registrations: [
           {
             kind: "export-format",
@@ -162,8 +160,7 @@ describe("ExportMenu", () => {
             extension: "tsv",
           },
         ],
-        failure: null,
-      },
+      }),
     ];
     hasOutput = true;
     await show(translatedProject);

@@ -6,25 +6,45 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::registry::{ScriptFile, ScriptOrigin};
+use super::registry::{ScriptFailure, ScriptFile, ScriptOrigin};
+use super::trust::TrustedScripts;
 use crate::failure::Failure;
 
-/// The directory of Scripts, under the app's settings for the user's own, and under a Project's
-/// `.tsuzuri` for those it carries.
+/// The directory of the user's own Scripts, under the app's settings.
 pub const SCRIPTS_DIR: &str = "scripts";
+/// The directory of a Project's Scripts, under the Project's own.
+const PROJECT_SCRIPTS_DIR: [&str; 2] = [".tsuzuri", SCRIPTS_DIR];
 /// The extension a Script file has.
 const SCRIPT_EXTENSION: &str = "rb";
 
-/// The folders Scripts are kept in, as they are when a scan or a run starts.
+/// The folders Scripts are kept in and which of them may run, as it is when a scan or a run starts.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptLibrary {
     /// The user's own, offered with every Project.
     pub user_dir: PathBuf,
     /// The open Project's, none when it offers none.
     pub project_dir: Option<PathBuf>,
+    pub trusted_scripts: TrustedScripts,
 }
 
 impl ScriptLibrary {
+    /// The Scripts of the app's settings in `settings_dir`, and those of the Project at
+    /// `project_directory` when one is open.
+    pub fn load(
+        settings_dir: &Path,
+        project_directory: Option<&Path>,
+    ) -> io::Result<ScriptLibrary> {
+        Ok(ScriptLibrary {
+            user_dir: settings_dir.join(SCRIPTS_DIR),
+            project_dir: project_directory.map(|directory| {
+                let mut dir = directory.to_path_buf();
+                dir.extend(PROJECT_SCRIPTS_DIR);
+                dir
+            }),
+            trusted_scripts: TrustedScripts::load(settings_dir)?,
+        })
+    }
+
     /// Every Script there is, the user's own before the Project's, each by file name. A folder that
     /// is not there holds none.
     pub fn files(&self) -> io::Result<Vec<ScriptFile>> {
@@ -53,14 +73,27 @@ impl ScriptLibrary {
     /// What `script` holds now.
     pub fn content(&self, script: &ScriptFile) -> Result<ScriptContent, Failure> {
         let bytes = std::fs::read(self.path(script)?)?;
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         Ok(ScriptContent {
             name: script.name.clone(),
-            digest: Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
+            is_trusted: script.origin == ScriptOrigin::User
+                || self.trusted_scripts.contains(&digest),
+            digest,
             bytes,
         })
+    }
+
+    /// What `script` holds now, refused unless it may run.
+    pub fn trusted_content(&self, script: &ScriptFile) -> Result<ScriptContent, Failure> {
+        let content = self.content(script)?;
+        if content.is_trusted {
+            return Ok(content);
+        }
+        let script = script.clone();
+        Err(ScriptFailure::UntrustedScript { script }.into())
     }
 
     /// Where `script` is, refused when its name reaches outside its folder.
@@ -89,6 +122,8 @@ pub struct ScriptContent {
     name: String,
     /// The SHA-256 of what the file held, in hexadecimal.
     pub digest: String,
+    /// Whether it may run: the user's own always may, a Project's once the user trusts what it holds.
+    pub is_trusted: bool,
     bytes: Vec<u8>,
 }
 
@@ -123,6 +158,7 @@ mod tests {
         let library = ScriptLibrary {
             user_dir: PathBuf::from("/settings/scripts"),
             project_dir: Some(PathBuf::from("/lecture/.tsuzuri/scripts")),
+            ..ScriptLibrary::default()
         };
         for origin in [ScriptOrigin::User, ScriptOrigin::Project] {
             let is_found = |name: &str| {
@@ -143,6 +179,7 @@ mod tests {
         let library = ScriptLibrary {
             user_dir: dir.path().join("user"),
             project_dir: Some(dir.path().join("project")),
+            ..ScriptLibrary::default()
         };
         for file in ["user/b.rb", "project/a.rb", "project/b.rb", "project/c.txt"] {
             let path = dir.path().join(file);

@@ -95,6 +95,9 @@ pub enum ScriptFailure {
     UnorderedTimes { number: usize },
     /// A returned text in a Language the Resource has no subtitle in.
     UnheldLanguage { language: Language },
+    /// A Script of the Project the user does not trust as it is now, never having done so or since
+    /// it changed.
+    UntrustedScript { script: ScriptFile },
     /// A Macro asked to run that no Script registers.
     MacroNotFound { id: String },
     /// A Macro asked to run that the Script asking does not register and several others do.

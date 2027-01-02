@@ -120,15 +120,23 @@ pub async fn diarize(app: AppHandle, current: State<'_, CurrentProject>, mode_lo
 
 ## `scan_scripts`
 
-What each Script in the `scripts` folder of the app's settings registers, by its origin and file name, or why it does not load: a declaration it cannot read, a script API it was not written for, a load longer than a second, or what it raised. A Script is loaded again only once its source changes, or every one when `is_forced`; each loads in its own script Step.
+What each Script registers, by its origin and file name, those in the `scripts` folder of the app's settings before those in the open Project's `.tsuzuri/scripts/`, or why it does not load: a declaration it cannot read, a script API it was not written for, a load longer than a second, or what it raised. A Script is loaded again only once its source changes, or every one when `is_forced`; each loads in its own script Step. Each is listed with the SHA-256 `digest` of what its file held; a Project's Script the user has not trusted by that digest is listed as not `is_trusted`, and nothing of it is loaded.
 
 ```rust
-pub async fn scan_scripts(app: AppHandle, processes: State<'_, Processes>, registry: State<'_, ScriptRegistry>, is_forced: bool) -> Result<Vec<ScannedScript>, Failure> {}
+pub async fn scan_scripts(app: AppHandle, current: State<'_, CurrentProject>, processes: State<'_, Processes>, registry: State<'_, ScriptRegistry>, is_forced: bool) -> Result<Vec<ScannedScript>, Failure> {}
+```
+
+## `trust_script`
+
+Trust on this machine every Project's Script whose file holds what `digest`, as `scan_scripts` tells it, was made of. A Script changed since has another digest, so it stays untrusted. It loads nothing; the next scan does.
+
+```rust
+pub fn trust_script(app: AppHandle, digest: String) -> Result<(), Failure> {}
 ```
 
 ## `run_macro`
 
-Run the Macro `id` of `script`, named by its origin, `user` or `project`, and its file name, as a Mode on the Current Resource, holding every subtitle of it and handing the Script its Snapshot with the Checked Segments at `checked_segments`. Each edit is written as the Script calls it, as one step of the Undo History, and the Script goes on with the Snapshot of what was written; what was written stays when the Macro then fails or is cancelled. It emits `pipeline-progress` as the script Phase starts and `project-changed` after each edit. A translation runs as `translate` or, for named Segments, `retranslate` does, with the options the Translate panel starts with, under the hold the Macro has; its Phases are emitted in turn, and the Model is freed when it ends or is cancelled. Another Macro it runs is found by its id in the same Script, else in the one other Script that registers it as the last scan found them, and runs in a script Step of its own within the same Mode Run. An Export Format it saves in is found the same way, and the system's save dialog opens over the main window for the user to pick where. A Script that fails, or an edit breaking the rules of a Segment Change that the Script does not rescue, fails as `script`; a translation that fails and is not rescued fails as `translate` does.
+Run the Macro `id` of `script`, named by its origin, `user` or `project`, and its file name, as a Mode on the Current Resource, holding every subtitle of it and handing the Script its Snapshot with the Checked Segments at `checked_segments`. Each edit is written as the Script calls it, as one step of the Undo History, and the Script goes on with the Snapshot of what was written; what was written stays when the Macro then fails or is cancelled. It emits `pipeline-progress` as the script Phase starts and `project-changed` after each edit. A translation runs as `translate` or, for named Segments, `retranslate` does, with the options the Translate panel starts with, under the hold the Macro has; its Phases are emitted in turn, and the Model is freed when it ends or is cancelled. Another Macro it runs is found by its id in the same Script, else in the one other Script that registers it as the last scan found them, and runs in a script Step of its own within the same Mode Run. An Export Format it saves in is found the same way, and the system's save dialog opens over the main window for the user to pick where. A Project's Script that is not trusted as it is when it is to run fails as `script`, as does one a Macro asks for. A Script that fails, or an edit breaking the rules of a Segment Change that the Script does not rescue, fails as `script`; a translation that fails and is not rescued fails as `translate` does.
 
 ```rust
 pub async fn run_macro(app: AppHandle, current: State<'_, CurrentProject>, mode_lock: State<'_, ModeLock>, processes: State<'_, Processes>, script: ScriptFile, id: String, checked_segments: Vec<usize>) -> Result<(), Failure> {}
@@ -136,7 +144,7 @@ pub async fn run_macro(app: AppHandle, current: State<'_, CurrentProject>, mode_
 
 ## `run_export_format`
 
-Write to `path` the text the Export Format `request` names, by its `script`, as `run_macro` takes one, and its `id`, makes of the Current Resource, handed the export options `has_speakers` and `has_blank_lines` and what each Speaker is called in the translation shown. It takes its turn among the Modes, so it can be cancelled, and holds no subtitle.
+Write to `path` the text the Export Format `request` names, by its `script`, as `run_macro` takes one, and its `id`, makes of the Current Resource, handed the export options `has_speakers` and `has_blank_lines` and what each Speaker is called in the translation shown. It takes its turn among the Modes, so it can be cancelled, and holds no subtitle. A Project's Script is refused as `run_macro` does.
 
 ```rust
 pub async fn run_export_format(app: AppHandle, current: State<'_, CurrentProject>, mode_lock: State<'_, ModeLock>, processes: State<'_, Processes>, request: ExportFormatRequest, path: PathBuf) -> Result<(), Failure> {}

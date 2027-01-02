@@ -94,6 +94,8 @@ const en = {
     failed: "The script did not finish",
     cancelled: "The script was cancelled",
     unscanned: "Scripts not read",
+    untrusted_one: "{{count}} project script to trust",
+    untrusted: "{{count}} project scripts to trust",
     ofProject: "{{name}} (project)",
     printed: "{{script}} printed output",
     openOutput: "Open output",

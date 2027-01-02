@@ -31,10 +31,17 @@
     openTranscription: () => void;
     openTranslation: () => void;
     openDiarization: () => void;
+    /** Opens the settings where a Project's Scripts are trusted. */
+    openScriptSettings: () => void;
   }
 
-  let { project, openTranscription, openTranslation, openDiarization }: Props =
-    $props();
+  let {
+    project,
+    openTranscription,
+    openTranslation,
+    openDiarization,
+    openScriptSettings,
+  }: Props = $props();
 
   const resource = $derived(currentResource(project));
   const hasMedia = $derived(resource?.has_media ?? false);
@@ -139,6 +146,6 @@
     >
   </button>
   <ExportMenu {project} />
-  <MacroMenu {project} />
+  <MacroMenu {project} {openScriptSettings} />
   <TaskProgress />
 </div>

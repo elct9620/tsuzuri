@@ -15,6 +15,7 @@ What a Script reads of the Current Resource and which Scripts Tsuzuri loads, so 
 - `src/components/TaskProgress.test.ts`
 - `src/components/ExportMenu.test.ts`
 - `src/components/settings/general/Scripts.test.ts`
+- `src/page.test.ts`
 
 ## `SR-001` Giving a Script each Segment's text in every Language
 
@@ -1343,3 +1344,21 @@ The file may change while the user reads it, so what is trusted is what the dial
 | Given | the untrusted `lab.rb` of the Project, changed since the list was made |
 | When | its View button is pressed, then Trust in the dialog |
 | Then | the dialog shows the text, which cannot be edited, and trusts the digest of that text |
+
+## `SR-149` Telling in the Macros menu how many Scripts are to be trusted
+
+A Script that is not trusted registers nothing yet, so without this the user would not learn that the Project carries any.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Project with two untrusted Scripts, and no Macro registered |
+| When | the Macros menu is drawn, and its item `2 個專案腳本待信任` is chosen |
+| Then | the menu is there, and the settings are asked to open |
+
+## `SR-150` Opening the settings where Scripts are trusted
+
+| Step | Statement |
+| --- | --- |
+| Given | a Project with an untrusted Script open in the editor |
+| When | the item of the Macros menu telling so is chosen |
+| Then | the settings cover the editor, showing the Scripts section |

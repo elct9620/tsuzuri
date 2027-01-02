@@ -36,6 +36,7 @@ describe("MacroMenu", () => {
   let hasOutput: boolean;
   let calls: { command: string; args: unknown }[];
   let unfollow: () => void;
+  let settingsOpened: number;
 
   const greeting = projectOf({
     segments: [
@@ -59,6 +60,7 @@ describe("MacroMenu", () => {
   async function show(): Promise<void> {
     renderFollowingProject(MacroMenu, feed, {
       context: pageContext(feed, session, run),
+      props: { openScriptSettings: () => (settingsOpened += 1) },
     });
     await emit("project-changed");
     await settle();
@@ -68,6 +70,7 @@ describe("MacroMenu", () => {
     project = greeting;
     scripts = [interview];
     calls = [];
+    settingsOpened = 0;
     macroFailure = null;
     hasOutput = false;
     mockIPC(
@@ -130,6 +133,24 @@ describe("MacroMenu", () => {
         checkedSegments: [],
       },
     ]);
+  });
+
+  // @behavior SR-149
+  it("tells how many of the Project's Scripts are to be trusted, and opens where", async () => {
+    const untrustedScripts = ["a.rb", "b.rb"].map((name) =>
+      scannedScriptOf({
+        file: { origin: "project", name },
+        is_trusted: false,
+      }),
+    );
+    scripts = untrustedScripts;
+    await show();
+
+    screen
+      .getByRole("button", { hidden: true, name: "2 個專案腳本待信任" })
+      .click();
+
+    expect([macrosButton() !== null, settingsOpened]).toEqual([true, 1]);
   });
 
   // @behavior SR-034

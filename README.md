@@ -174,6 +174,18 @@ Ruby scripts add your own Macros and export formats, such as an interview transc
 
 A script reads a copy of the subtitles and returns new Segments or text, which Tsuzuri checks and writes, each edit as one undo step. A Macro can also transcribe, tell Speakers apart, translate, run another Macro and export. A script reaches no file or network. The script API is in [docs/design.md](docs/design.md) chapter 14.
 
+### Project scripts
+
+A project can carry scripts of its own, which come along when you share its folder.
+
+```
+talks/
+├── .tsuzuri/scripts/lab.rb
+└── ep01.mp4
+```
+
+None of them runs until you trust it under **Settings** → **General** → **Scripts**, where you can read it first. Trust stays on your machine, and a script that changes has to be trusted again.
+
 ### Script debugging
 
 What a script prints goes to a file in the project folder, started over each time the script runs. The notification after the run opens it. An error names its file and line, such as `interview.rb:12: undefined method`.

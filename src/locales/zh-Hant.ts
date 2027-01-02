@@ -101,6 +101,7 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
     failed: "腳本沒有完成",
     cancelled: "腳本已取消",
     unscanned: "沒有讀到腳本",
+    untrusted: "{{count}} 個專案腳本待信任",
     ofProject: "{{name}}（專案）",
     printed: "{{script}} 有輸出",
     openOutput: "開啟輸出",

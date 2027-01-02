@@ -628,7 +628,7 @@ mod tests {
                     name: "b.rb".to_string(),
                     registrations: vec![],
                     failure: Some(ScriptFailure::Raised {
-                        message: "boom".to_string()
+                        message: "b.rb:1: boom".to_string()
                     }),
                 },
             ]
@@ -862,7 +862,7 @@ mod tests {
         .await;
 
         let raised = ScriptFailure::Raised {
-            message: "boom".to_string(),
+            message: "edit.rb:1: boom".to_string(),
         };
         assert_eq!(
             (result, texts_in(&dir)),
@@ -1163,7 +1163,7 @@ mod tests {
             .await;
 
         let raised = ScriptFailure::Raised {
-            message: "[1]".to_string(),
+            message: "translate.rb:1: [1]".to_string(),
         };
         assert_eq!(result, Err(raised.into()));
         assert_eq!(fixture.texts("ep01.ja.srt"), ["JA1", "EN:世界"]);
@@ -1188,7 +1188,7 @@ mod tests {
             .await;
 
         let raised = ScriptFailure::Raised {
-            message: "llama-request".to_string(),
+            message: "translate.rb:1: llama-request".to_string(),
         };
         assert_eq!(result, Err(raised.into()));
         assert_eq!(fixture.texts("ep01.srt"), ["你好，世界"]);

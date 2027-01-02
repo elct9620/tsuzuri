@@ -64,12 +64,16 @@ module Tsuzuri
       error.equal?(@refusal)
     end
 
-    # Leaves the Macro until Tsuzuri has carried out `request`, raising why when it refuses. From a
-    # Fiber the Script made, leaving would only go back to the Script.
+    # Leaves the Macro until Tsuzuri has carried out `request`, raising why when it refuses, or when
+    # it could not read the request and so answers no Snapshot. From a Fiber the Script made,
+    # leaving would only go back to the Script.
     def __ask(request)
       raise Error, "call context from the Macro's own block, not from a Fiber" unless Fiber.current == @fiber
 
-      @snapshot, reason = Fiber.yield(Tsuzuri.__json(request))
+      snapshot, reason = Fiber.yield(Tsuzuri.__json(request))
+      raise Error, reason unless snapshot
+
+      @snapshot = snapshot
       raise @refusal = Error.new(reason) if reason
     end
   end
@@ -122,7 +126,8 @@ module Tsuzuri
     end
 
     # Goes on with the Macro as `__start_macro` does, handing the call it left the Snapshot as it is
-    # now and why Tsuzuri refused, or nil when it did not.
+    # now and why Tsuzuri refused, or nil when it did not; no Snapshot when it could not read what
+    # the call asked for.
     def __resume_macro(snapshot, reason)
       @macro.resume(snapshot, reason)
     end

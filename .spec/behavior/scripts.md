@@ -123,13 +123,15 @@ A Macro waits at each edit until Tsuzuri has written it, so what follows starts 
 | When | it runs |
 | Then | it fails saying an edit returns an Array of `Tsuzuri::Segment` or `nil` |
 
-## `SR-013` Naming the error a Script raises
+## `SR-013` Naming the error a Script raises and its line
+
+An error reads as Ruby writes one, `<file>:<line>: <message>`, so its author goes straight to the line.
 
 | Step | Statement |
 | --- | --- |
-| Given | a Script raising `boom` at its top level |
+| Given | `interview.rb`, raising `boom` in a method on line 2 that line 5 calls |
 | When | it is loaded |
-| Then | it fails with the message `boom` |
+| Then | it fails with the message `interview.rb:2: boom` |
 
 ## `SR-014` Reaching no file from a Script
 
@@ -155,9 +157,9 @@ A Script that hangs or crashes ends only its own process, and leaves its result 
 
 | Step | Statement |
 | --- | --- |
-| Given | a Script raising `boom` at its top level |
+| Given | `broken.rb`, raising `boom` at its top level |
 | When | the app starts itself as `script scan` on it |
-| Then | it exits with 1 and writes `boom` to its error output |
+| Then | it exits with 1 and writes `broken.rb:1: boom` to its error output |
 
 ## `SR-017` Making the Snapshot of the Current Resource
 
@@ -237,7 +239,7 @@ A Script's author fixes the Script, so the message points at the Segment by its 
 | --- | --- |
 | Given | `a.rb` registering the Macro `merge_runs` and `b.rb` raising `boom` in the Scripts folder |
 | When | the Scripts are scanned |
-| Then | `a.rb` offers `merge_runs`, and `b.rb` offers nothing and fails with `boom` |
+| Then | `a.rb` offers `merge_runs`, and `b.rb` offers nothing and fails with `b.rb:1: boom` |
 
 ## `SR-026` Loading a Script again only once it changes
 
@@ -487,7 +489,7 @@ A later step can take minutes, so its failure does not throw away what the steps
 | --- | --- |
 | Given | a Resource with Segments `你好` and `世界`, and a Macro whose edit keeps the first and which then raises `boom` |
 | When | the Macro runs |
-| Then | it fails with the message `boom`, and the subtitle holds `你好` alone |
+| Then | it fails with the message `boom` and its line, and the subtitle holds `你好` alone |
 
 ## `SR-054` Undoing the edits of a Macro one at a time
 
@@ -716,3 +718,29 @@ A scan only reads what a Script registers, and no Project may be open to keep wh
 | Given | a Script calling `puts` with `你好` and the nested Array `[1, [nil, "二\n"]]`, then with nothing |
 | When | it is loaded |
 | Then | its output holds `你好`, `1`, an empty line, `二` and another empty line |
+
+## `SR-079` Naming the line a Script does not parse at
+
+| Step | Statement |
+| --- | --- |
+| Given | `interview.rb`, whose `end` on line 3 comes before a `}` |
+| When | it is loaded |
+| Then | it fails with a syntax error starting `interview.rb:3:` |
+
+## `SR-080` Naming the line a block fails at when it runs
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format of `interview.rb` calling a method whose line 2 calls `upcased`, which a String does not have |
+| When | it runs |
+| Then | it fails with `interview.rb:2:` and the undefined method |
+
+## `SR-081` Naming the line that asked for what Tsuzuri cannot read
+
+A value of the wrong kind is found only once Tsuzuri reads the request, after the call has left the Script, so the call raises it there.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro of `interview.rb` whose second edit, on line 3, returns a Segment starting at `-5` |
+| When | it runs |
+| Then | it fails with `interview.rb:3:` and the value `-5` |

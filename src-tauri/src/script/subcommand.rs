@@ -59,7 +59,11 @@ fn load_interpreter(
     output: impl Write + Send + 'static,
 ) -> Result<ScriptInterpreter, String> {
     let source = std::fs::read_to_string(script).map_err(|error| error.to_string())?;
-    ScriptInterpreter::load(&source, output).map_err(failure_message)
+    let filename = Path::new(script)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    ScriptInterpreter::load(&source, &filename, output).map_err(failure_message)
 }
 
 fn write_registrations(script: &str, output: &str) -> Result<(), String> {
@@ -189,7 +193,7 @@ mod tests {
 
         assert_eq!(
             run(&["scan", &script, &path(&dir, "registrations.json")]),
-            (Some(1), "boom\n".to_string())
+            (Some(1), "broken.rb:1: boom\n".to_string())
         );
     }
 

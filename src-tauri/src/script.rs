@@ -20,7 +20,7 @@ use crate::steps::{run_step, Mode, ModeRun, RunningStep, Steps, WorkDir, SCRIPT_
 use crate::timing::{Phase, Phases};
 use crate::transcription::{TranscribeMode, TranscriptionTools};
 use crate::translation::{TranslationOptions, TranslationPlan, TranslationScope, TranslationTools};
-use exchange::{MacroAnswer, MacroExchange, MacroRequest, ANSWER_LINE};
+use exchange::{MacroExchange, MacroRequest, MacroResponse, RESPONSE_LINE};
 use registry::{ApiVersion, Registration, ScriptFailure};
 use snapshot::{ExportInput, Snapshot};
 use subcommand::SCRIPT_ARGUMENT;
@@ -397,9 +397,9 @@ impl Mode for MacroMode<'_> {
                     enter(ports, &mut phases, Phase::Script);
                     result
                 }
-                MacroRequest::EndRefused => {
+                MacroRequest::Fail => {
                     return Err(last_refusal.unwrap_or_else(|| Failure::Internal {
-                        detail: "a Macro ended with a refusal it was never answered".to_string(),
+                        detail: "a Macro failed with a refusal it was never given".to_string(),
                     }))
                 }
             };
@@ -419,12 +419,12 @@ impl Mode for MacroMode<'_> {
                     Some(reason)
                 }
             };
-            exchange.write_answer(&MacroAnswer {
+            exchange.write_response(&MacroResponse {
                 snapshot: snapshot.clone(),
                 refusal,
                 speaker_turns,
             })?;
-            step.write_line(ANSWER_LINE)?;
+            step.write_line(RESPONSE_LINE)?;
         }
         Ok(())
     }

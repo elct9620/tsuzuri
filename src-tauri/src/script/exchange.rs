@@ -13,10 +13,10 @@ use crate::language::Language;
 
 /// The line a Macro writes once its request is there.
 pub const REQUEST_LINE: &str = "request";
-/// The line the app writes once its answer is there.
-pub const ANSWER_LINE: &str = "answer";
+/// The line the app writes once its response is there.
+pub const RESPONSE_LINE: &str = "response";
 
-/// What a Macro stops for, going on once the app has answered.
+/// What a Macro stops for, going on once the app has responded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MacroRequest {
@@ -32,14 +32,14 @@ pub enum MacroRequest {
     Transcribe,
     /// Diarize the whole media file as the Diarize Mode does, over the Speakers there are.
     Diarize,
-    /// End the Macro with the refusal it was last answered, which its Script did not rescue. It
-    /// waits for no answer.
-    EndRefused,
+    /// Fail the Macro with the refusal it was last given, which its Script did not rescue. It waits
+    /// for no response.
+    Fail,
 }
 
-/// What the app answers once it has carried out what a Macro asked for, or refused to.
+/// What the app responds with once it has carried out what a Macro asked for, or refused to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MacroAnswer {
+pub struct MacroResponse {
     /// The Resource as it is now, which the Macro goes on with.
     pub snapshot: Snapshot,
     /// Why nothing was written, which the call raises in the Script.
@@ -52,7 +52,7 @@ pub struct MacroAnswer {
 pub struct MacroExchange {
     snapshot: PathBuf,
     request: PathBuf,
-    answer: PathBuf,
+    response: PathBuf,
 }
 
 impl MacroExchange {
@@ -60,7 +60,7 @@ impl MacroExchange {
         MacroExchange {
             snapshot: directory.join("snapshot.json"),
             request: directory.join("request.json"),
-            answer: directory.join("answer.json"),
+            response: directory.join("response.json"),
         }
     }
 
@@ -81,12 +81,12 @@ impl MacroExchange {
         write_json(&self.request, request)
     }
 
-    pub fn answer(&self) -> io::Result<MacroAnswer> {
-        read_json(&self.answer)
+    pub fn response(&self) -> io::Result<MacroResponse> {
+        read_json(&self.response)
     }
 
-    pub fn write_answer(&self, answer: &MacroAnswer) -> io::Result<()> {
-        write_json(&self.answer, answer)
+    pub fn write_response(&self, response: &MacroResponse) -> io::Result<()> {
+        write_json(&self.response, response)
     }
 }
 

@@ -885,7 +885,7 @@ A Macro asks nobody halfway, as a translation in one does not either, so a Scrip
 | Step | Statement |
 | --- | --- |
 | Given | the Macro `print` of `print.rb`, printing with `p` what `transcribe` answers, and a Snapshot holding no Segment |
-| When | the app starts itself as `script macro` on it, and is answered with one Segment |
+| When | the app starts itself as `script macro` on it, and gets a response with one Segment |
 | Then | its output is the line `request` alone, the request file asks for `transcribe` and nothing more, and the file it prints to holds `[0]` |
 
 ## `SR-098` Showing Placeholders while a Macro transcribes
@@ -955,7 +955,7 @@ A diarization moves no Segment, as a translation does not.
 | Step | Statement |
 | --- | --- |
 | Given | the Macro `print` of `print.rb`, printing with `p` what `diarize` answers, and a Snapshot holding one Segment |
-| When | the app starts itself as `script macro` on it, and is answered with a Speaker Turn of the first Speaker from 0 to 0.9 s |
+| When | the app starts itself as `script macro` on it, and gets a response with a Speaker Turn of the first Speaker from 0 to 0.9 s |
 | Then | its output is the line `request` alone, the request file asks for `diarize` and nothing more, and the file it prints to holds that turn as `Speaker 1`'s |
 
 ## `SR-106` Taking a recording to a translated subtitle with the example Macro

@@ -1778,14 +1778,14 @@ context.run(:merge_runs)                  # another macro
 ```
   child (Script in a Fiber)                 App (MacroMode)
   context.edit ─── request.json, a line ──▶ check, write, one undo step
-  goes on      ◀── answer.json, a line ──── new Snapshot, or the reason refused
+  goes on      ◀── response.json, a line ── new Snapshot, or the reason refused
 ```
 
 | 選擇 | 原因 |
 |---|---|
 | 用 Fiber 離開 | 腳本仍然沒有 IO |
 | 內容走工作目錄的檔案 | 子行程的輸出會寫進 log |
-| 寫完才回答 | 下一步讀到寫好的字幕 |
+| 寫完才回應 | 下一步讀到寫好的字幕 |
 
 `sort`、`index` 這類由 C 呼叫區塊的方法不能離開 Fiber，在裡面呼叫動作會丟出 `FiberError`。
 

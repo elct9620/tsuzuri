@@ -6,7 +6,7 @@ use std::io::Write;
 
 use beni::{Ccontext, Mrb, Object};
 
-use super::exchange::{MacroAnswer, MacroRequest};
+use super::exchange::{MacroRequest, MacroResponse};
 use super::registry::{Registration, ScriptFailure};
 use super::snapshot::{ExportOptions, Snapshot};
 use crate::diarization::turns::{speaker_name, SpeakerTurn};
@@ -96,20 +96,20 @@ impl ScriptInterpreter {
         ))
     }
 
-    /// Goes on with the Macro started, given the `answer` to what it asked for, as `start_macro`
+    /// Goes on with the Macro started, given the `response` to what it asked for, as `start_macro`
     /// does.
     pub fn resume_macro(
         &self,
-        answer: &MacroAnswer,
+        response: &MacroResponse,
     ) -> Result<Option<MacroRequest>, ScriptFailure> {
         self.macro_request(&format!(
             "Tsuzuri.__resume_macro({}, {}, {})",
-            ruby_snapshot(&answer.snapshot),
-            answer
+            ruby_snapshot(&response.snapshot),
+            response
                 .refusal
                 .as_deref()
                 .map_or("nil".to_string(), ruby_string),
-            answer
+            response
                 .speaker_turns
                 .as_deref()
                 .map_or("nil".to_string(), ruby_speaker_turns)
@@ -368,9 +368,9 @@ mod tests {
         assert_eq!(text, Ok("true false 阿福's".to_string()));
     }
 
-    /// The answer to a request carried out, leaving `segments`.
-    fn written_answer(segments: Vec<SnapshotSegment>) -> MacroAnswer {
-        MacroAnswer {
+    /// The response to a request carried out, leaving `segments`.
+    fn response_with(segments: Vec<SnapshotSegment>) -> MacroResponse {
+        MacroResponse {
             snapshot: snapshot(segments),
             refusal: None,
             speaker_turns: None,
@@ -412,7 +412,7 @@ mod tests {
             }))
         );
         assert_eq!(
-            interpreter.resume_macro(&written_answer(merged_segments)),
+            interpreter.resume_macro(&response_with(merged_segments)),
             Ok(None)
         );
     }
@@ -433,7 +433,7 @@ mod tests {
             .start_macro("twice", &snapshot(vec![segment(0, 1000, "Speaker 1", "A")]))
             .unwrap();
 
-        let request = interpreter.resume_macro(&written_answer(vec![
+        let request = interpreter.resume_macro(&response_with(vec![
             segment(0, 1000, "Speaker 1", "A"),
             segment(1000, 2000, "Speaker 1", "B"),
         ]));
@@ -453,7 +453,7 @@ mod tests {
         interpreter
             .start_macro("refused", &snapshot(vec![]))
             .unwrap();
-        interpreter.resume_macro(&MacroAnswer {
+        interpreter.resume_macro(&MacroResponse {
             snapshot: snapshot(vec![]),
             refusal: Some("unordered-times (number: 2)".to_string()),
             speaker_turns: None,
@@ -476,7 +476,7 @@ mod tests {
     fn ends_a_macro_that_does_not_rescue_a_refusal_with_it() {
         assert_eq!(
             after_refusal("context.edit(&:segments)"),
-            Ok(Some(MacroRequest::EndRefused))
+            Ok(Some(MacroRequest::Fail))
         );
     }
 
@@ -486,12 +486,12 @@ mod tests {
             "Tsuzuri.macro(:each) { |context| 2.times { [1].each { context.edit(&:segments) } } }",
         )
         .unwrap();
-        let answer = written_answer(vec![]);
+        let response = response_with(vec![]);
 
         let requests = [
             interpreter.start_macro("each", &snapshot(vec![])),
-            interpreter.resume_macro(&answer),
-            interpreter.resume_macro(&answer),
+            interpreter.resume_macro(&response),
+            interpreter.resume_macro(&response),
         ];
 
         let edit = Ok(Some(MacroRequest::Edit { segments: vec![] }));
@@ -575,7 +575,7 @@ mod tests {
         let (interpreter, request) =
             macro_on_a_translation("raise c.translate(to: 'ja', segments: [1, 0, 1]).inspect");
 
-        let ending = interpreter.resume_macro(&MacroAnswer {
+        let ending = interpreter.resume_macro(&MacroResponse {
             snapshot: translated_snapshot(&["J1"]),
             refusal: None,
             speaker_turns: None,
@@ -789,7 +789,7 @@ mod tests {
             .unwrap();
 
         let Err(ScriptFailure::Raised { message }) =
-            interpreter.resume_macro(&written_answer(segments))
+            interpreter.resume_macro(&response_with(segments))
         else {
             panic!("asked for an edit");
         };

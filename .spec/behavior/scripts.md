@@ -298,8 +298,8 @@ Nobody waits on a scan to cancel it, so a Script that hangs is stopped and marke
 
 | Step | Statement |
 | --- | --- |
-| Given | the Script name `../settings.json` |
-| When | a Macro of it is asked to run |
+| Given | the Script names `../settings.json`, `a/b.rb` and `/bin/a.rb`, of the user's own or of the Project |
+| When | a Macro of one is asked to run |
 | Then | it is refused before anything runs |
 
 ## `SR-033` Listing each Macro beside the Script it is in
@@ -1044,9 +1044,9 @@ A Script someone else adds later cannot change what a Script does with its own M
 
 | Step | Statement |
 | --- | --- |
-| Given | `a.rb` and `b.rb` both registering the Macro `shorten`, and `lines.rb` registering `lines` as an Export Format |
+| Given | the user's `a.rb` and the Project's `a.rb` both registering the Macro `shorten`, and `lines.rb` registering `lines` as an Export Format |
 | When | a Macro of `main.rb` runs `shorten`, then `lines` |
-| Then | the calls raise `Tsuzuri::Error` reading `ambiguous-macro`, naming `a.rb` and `b.rb`, and `macro-not-found`, and the subtitle stays as it was |
+| Then | the calls raise `Tsuzuri::Error` reading `ambiguous-macro`, naming both by origin and file name, and `macro-not-found`, and the subtitle stays as it was |
 
 ## `SR-116` Refusing to run a Macro that waits for the one asking
 
@@ -1116,9 +1116,9 @@ The Notification opens one file, so all that a run prints is in it, in the order
 
 | Step | Statement |
 | --- | --- |
-| Given | a Macro refused as `ambiguous-macro`, `shorten` being registered by `a.rb` and `b.rb` |
+| Given | a Macro refused as `ambiguous-macro`, `shorten` being registered by the user's `lab.rb` and the Project's `lab.rb` |
 | When | the failure is shown |
-| Then | it names `shorten` and both Scripts |
+| Then | it names `shorten`, `lab.rb` and `lab.rb（專案）` |
 
 ## `SR-124` Saving in an Export Format from a Macro
 
@@ -1193,3 +1193,37 @@ It holds no rule of its own: it runs one example and saves in another, so each s
 | Given | `examples/scripts/export_interview_transcript.rb` beside `transcribe_interview.rb` and `transcript.rb`, and a media file with no subtitle in which two Speakers are heard |
 | When | its Macro runs, and the user picks a path |
 | Then | the file holds the translated subtitle under each Speaker's turn |
+
+## `SR-132` Listing the user's own Scripts before the Project's
+
+| Step | Statement |
+| --- | --- |
+| Given | `b.rb` in the user's Scripts folder, and `a.rb`, `b.rb`, `c.txt` and a folder `tools.rb` in the Project's |
+| When | the Scripts are listed |
+| Then | they are the user's `b.rb`, then the Project's `a.rb` and `b.rb` |
+
+## `SR-133` Keeping what Scripts of one name print apart
+
+The user's own Scripts and the Project's may share a file name, and a run starts over only its own output.
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `lab.rb` and the Project's `lab.rb` |
+| When | each prints as it runs |
+| Then | the first prints to `.tsuzuri/logs/lab.rb.log` and the second to `.tsuzuri/logs/lab.rb.project.log` |
+
+## `SR-134` Running a Macro of a Script of the same name
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `main.rb`, whose Macro runs `shorten`, and the Project's `main.rb` registering `shorten`, which keeps the first Segment of two |
+| When | the Macro of the user's `main.rb` runs |
+| Then | the subtitle holds that one Segment |
+
+## `SR-135` Telling a Project's Script from the user's own in a menu
+
+| Step | Statement |
+| --- | --- |
+| Given | the user's `interview.rb` and the Project's `interview.rb`, both registering the Macro labelled `合併連續發言` |
+| When | the second item of the Macros menu is chosen |
+| Then | the items stand beside `interview.rb` and `interview.rb（專案）`, and the Project's runs |

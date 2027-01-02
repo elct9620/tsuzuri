@@ -29,12 +29,15 @@ describe("failureMessage", () => {
       failure: {
         kind: "ambiguous-macro",
         id: "shorten",
-        scripts: ["a.rb", "b.rb"],
+        scripts: [
+          { origin: "user", name: "lab.rb" },
+          { origin: "project", name: "lab.rb" },
+        ],
       },
     });
 
     expect(message).toBe(
-      "a.rb、b.rb 都註冊了巨集 shorten，無法決定要執行哪一個",
+      "lab.rb、lab.rb（專案） 都註冊了巨集 shorten，無法決定要執行哪一個",
     );
   });
 });

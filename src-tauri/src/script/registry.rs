@@ -11,6 +11,44 @@ pub struct ApiVersion {
     pub minor: u32,
 }
 
+/// Whose a Script is, which tells the folder it is kept in.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, specta::Type,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScriptOrigin {
+    /// The user's own, in the app's settings on this machine.
+    User,
+    /// The open Project's, which comes along with its directory.
+    Project,
+}
+
+/// Which Script, as the menus and the commands name it: two of different origins may share a file
+/// name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, specta::Type)]
+pub struct ScriptFile {
+    pub origin: ScriptOrigin,
+    /// Its file name, without the folder.
+    pub name: String,
+}
+
+#[cfg(test)]
+impl ScriptFile {
+    pub fn of_user(name: &str) -> ScriptFile {
+        ScriptFile {
+            origin: ScriptOrigin::User,
+            name: name.to_string(),
+        }
+    }
+
+    pub fn of_project(name: &str) -> ScriptFile {
+        ScriptFile {
+            origin: ScriptOrigin::Project,
+            name: name.to_string(),
+        }
+    }
+}
+
 /// What a Script offers in Tsuzuri's menus, by the id it registers and the label menus show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -60,14 +98,20 @@ pub enum ScriptFailure {
     /// A Macro asked to run that no Script registers.
     MacroNotFound { id: String },
     /// A Macro asked to run that the Script asking does not register and several others do.
-    AmbiguousMacro { id: String, scripts: Vec<String> },
+    AmbiguousMacro {
+        id: String,
+        scripts: Vec<ScriptFile>,
+    },
     /// A Macro asked to run by one it is itself running, directly or through others.
     CircularMacroRun { id: String },
     /// An Export Format asked to save in that no Script registers.
     ExportFormatNotFound { id: String },
     /// An Export Format asked to save in that the Script asking does not register and several
     /// others do.
-    AmbiguousExportFormat { id: String, scripts: Vec<String> },
+    AmbiguousExportFormat {
+        id: String,
+        scripts: Vec<ScriptFile>,
+    },
 }
 
 const API_DECLARATION: &str = "tsuzuri-api:";

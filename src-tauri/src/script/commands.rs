@@ -1,11 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 
+use super::library::{ScriptLibrary, SCRIPTS_DIR};
 use super::output::{clear_output, output_path};
-use super::{
-    script_path, ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry, SCRIPTS_DIR,
-};
+use super::registry::ScriptFile;
+use super::{ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry};
 use crate::diarization::commands::diarization_tools;
 use crate::failure::Failure;
 use crate::json_settings::settings_dir;
@@ -31,7 +31,7 @@ pub async fn scan_scripts(
     let ports = AppPorts::new(&app, &processes);
     super::scan_and_announce(
         &app,
-        &scripts_dir(&app)?,
+        &script_library(&app)?,
         &registry,
         &ports,
         &std::env::current_exe()?,
@@ -50,11 +50,11 @@ pub async fn run_macro(
     current: State<'_, CurrentProject>,
     mode_lock: State<'_, ModeLock>,
     processes: State<'_, Processes>,
-    script: String,
+    script: ScriptFile,
     id: String,
     checked_segments: Vec<usize>,
 ) -> Result<(), Failure> {
-    let script = script_path(&scripts_dir(&app)?, &script)?;
+    let library = script_library(&app)?;
     let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
     clear_output(&output)?;
     let tsuzuri = std::env::current_exe()?;
@@ -63,6 +63,7 @@ pub async fn run_macro(
     let (run, phases) = begin_mode(&app, &mode_lock, &processes, MacroMode::NAME).await;
     let mode = MacroMode {
         tsuzuri: &tsuzuri,
+        library: &library,
         script: &script,
         id: &id,
         registry: app.state::<ScriptRegistry>().inner(),
@@ -88,8 +89,11 @@ pub async fn run_export_format(
     request: ExportFormatRequest,
     path: PathBuf,
 ) -> Result<(), Failure> {
-    let script = script_path(&scripts_dir(&app)?, &request.script)?;
-    let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
+    let script = script_library(&app)?.path(&request.script)?;
+    let output = output_path(
+        &current.directory().ok_or(Failure::NoProject)?,
+        &request.script,
+    );
     clear_output(&output)?;
     let input = current.export_input(request.has_speakers, request.has_blank_lines)?;
     let tsuzuri = std::env::current_exe()?;
@@ -123,15 +127,15 @@ pub fn export_format_path(
 /// Whether the last run of `script` in the Project at `directory` printed anything.
 #[tauri::command]
 #[specta::specta]
-pub fn has_script_output(directory: PathBuf, script: String) -> bool {
-    output_path(&directory, Path::new(&script)).is_file()
+pub fn has_script_output(directory: PathBuf, script: ScriptFile) -> bool {
+    output_path(&directory, &script).is_file()
 }
 
 /// Opens what the last run of `script` in the Project at `directory` printed.
 #[tauri::command]
 #[specta::specta]
-pub fn open_script_output(directory: PathBuf, script: String) -> Result<(), Failure> {
-    let path = output_path(&directory, Path::new(&script));
+pub fn open_script_output(directory: PathBuf, script: ScriptFile) -> Result<(), Failure> {
+    let path = output_path(&directory, &script);
     // The opener says nothing about a file that is gone.
     std::fs::metadata(&path)?;
     open_in_system(&path)?;
@@ -146,6 +150,14 @@ pub fn open_scripts_directory(app: AppHandle) -> Result<(), Failure> {
     std::fs::create_dir_all(&dir)?;
     open_in_system(&dir)?;
     Ok(())
+}
+
+/// The Scripts a scan or a run started now may use.
+fn script_library(app: &AppHandle) -> Result<ScriptLibrary, Failure> {
+    Ok(ScriptLibrary {
+        user_dir: scripts_dir(app)?,
+        project_dir: None,
+    })
 }
 
 fn scripts_dir(app: &AppHandle) -> Result<PathBuf, Failure> {

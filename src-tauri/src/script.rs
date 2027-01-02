@@ -1,9 +1,9 @@
 //! User Scripts: Export Formats and Macros written in Ruby, run in mruby apart from the app.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -24,91 +24,82 @@ use crate::timing::{Phase, Phases};
 use crate::transcription::{TranscribeMode, TranscriptionTools};
 use crate::translation::{TranslationOptions, TranslationPlan, TranslationScope, TranslationTools};
 use exchange::{ExportParams, MacroExchange, MacroRequest, MacroResponse, RESPONSE_LINE};
-use registry::{ApiVersion, Registration, ScriptFailure};
+use library::ScriptLibrary;
+use registry::{ApiVersion, Registration, ScriptFailure, ScriptFile};
 use snapshot::{ExportInput, Snapshot};
 use subcommand::SCRIPT_ARGUMENT;
 
 pub mod commands;
 pub mod exchange;
 pub mod interpreter;
+pub mod library;
 pub mod output;
 pub mod registry;
 pub mod snapshot;
 pub mod subcommand;
 
-/// The directory under the app's settings that holds this machine's Scripts.
-pub const SCRIPTS_DIR: &str = "scripts";
-/// The extension a Script file has.
-const SCRIPT_EXTENSION: &str = "rb";
 /// How long loading a Script to read what it registers may take; it only registers, so a Script
 /// taking longer hangs, and nobody is there to cancel a scan.
 pub const SCAN_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// One Script found among this machine's, with what it registers or why it does not load.
+/// One Script found in the library, with what it registers or why it does not load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct ScannedScript {
-    /// Its file name, which names it in the menus and to the commands.
-    pub name: String,
+    pub file: ScriptFile,
     pub registrations: Vec<Registration>,
     pub failure: Option<ScriptFailure>,
 }
 
-/// Which Export Format to run, by the Script file it is in and its id, with the Export menu's
+/// Which Export Format to run, by the Script it is in and its id, with the Export menu's
 /// choices of Speakers and blank lines.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, specta::Type)]
 pub struct ExportFormatRequest {
-    pub script: String,
+    pub script: ScriptFile,
     pub id: String,
     pub has_speakers: bool,
     pub has_blank_lines: bool,
 }
 
-/// What the last scan found, by Script file, with the hash of the source it was found in, so a
+/// What the last scan found, by Script, with the hash of the source it was found in, so a
 /// Script is loaded again only once it changes.
 #[derive(Default)]
-pub struct ScriptRegistry(Mutex<HashMap<PathBuf, (u64, ScannedScript)>>);
+pub struct ScriptRegistry(Mutex<BTreeMap<ScriptFile, (u64, ScannedScript)>>);
 
 impl ScriptRegistry {
-    /// What the last scan found, in the order of the files' paths.
+    /// What the last scan found, in the order of the Scripts.
     fn found_scripts(&self) -> Vec<ScannedScript> {
         let found = self.0.lock().unwrap();
-        let mut paths: Vec<&PathBuf> = found.keys().collect();
-        paths.sort();
-        paths
-            .into_iter()
-            .map(|path| found[path].1.clone())
-            .collect()
+        found.values().map(|(_, script)| script.clone()).collect()
     }
 
     /// What `script` means by a name `is_named` tells, with the Script it is in: what it registers
-    /// by it itself, else what the one other Script does. Fails with the file names of the Scripts
-    /// when several others do, or with none when no Script does.
+    /// by it itself, else what the one other Script does, whichever origin that has. Fails with the
+    /// Scripts when several others do, or with none when no Script does.
     fn resolve_registration(
         &self,
-        script: &Path,
+        script: &ScriptFile,
         is_named: impl Fn(&Registration) -> bool,
-    ) -> Result<(PathBuf, Registration), Vec<String>> {
+    ) -> Result<(ScriptFile, Registration), Vec<ScriptFile>> {
         let found = self.0.lock().unwrap();
-        let mut registrations: Vec<(&PathBuf, &Registration)> = found
+        let mut registrations: Vec<(&ScriptFile, &Registration)> = found
             .iter()
-            .filter_map(|(path, (_, scanned_script))| {
+            .filter_map(|(file, (_, scanned_script))| {
                 let mut registrations = scanned_script.registrations.iter();
                 Some((
-                    path,
+                    file,
                     registrations.find(|registration| is_named(registration))?,
                 ))
             })
             .collect();
-        if registrations.iter().any(|(path, _)| *path == script) {
-            registrations.retain(|(path, _)| *path == script);
+        if registrations.iter().any(|(file, _)| *file == script) {
+            registrations.retain(|(file, _)| *file == script);
         }
-        if let [(path, registration)] = registrations[..] {
-            return Ok((path.clone(), registration.clone()));
+        if let [(file, registration)] = registrations[..] {
+            return Ok((file.clone(), registration.clone()));
         }
-        registrations.sort_by_key(|(path, _)| *path);
         Err(registrations
-            .iter()
-            .map(|(path, _)| file_name(path))
+            .into_iter()
+            .map(|(file, _)| file.clone())
             .collect())
     }
 }
@@ -123,7 +114,7 @@ pub struct ScriptsChanged;
 /// scan before, so every menu reading the Scripts shows the same.
 pub async fn scan_and_announce<R: Runtime>(
     app: &AppHandle<R>,
-    dir: &Path,
+    library: &ScriptLibrary,
     registry: &ScriptRegistry,
     steps: &impl Steps,
     tsuzuri: &Path,
@@ -131,78 +122,46 @@ pub async fn scan_and_announce<R: Runtime>(
     is_forced: bool,
 ) -> Result<Vec<ScannedScript>, Failure> {
     let before = registry.found_scripts();
-    let scripts = scan(dir, registry, steps, tsuzuri, work, is_forced).await?;
+    let scripts = scan(library, registry, steps, tsuzuri, work, is_forced).await?;
     if scripts != before {
         let _ = ScriptsChanged.emit(app);
     }
     Ok(scripts)
 }
 
-/// Where the Script `name` is among the Scripts in `dir`, refused when the name reaches outside.
-pub fn script_path(dir: &Path, name: &str) -> Result<PathBuf, Failure> {
-    let path = dir.join(name);
-    let is_inside = path.parent() == Some(dir)
-        && path
-            .extension()
-            .is_some_and(|extension| extension == SCRIPT_EXTENSION);
-    if is_inside {
-        Ok(path)
-    } else {
-        Err(Failure::Internal {
-            detail: format!("{name} is not a Script in {}", dir.display()),
-        })
-    }
-}
-
-/// What each Script in `dir` registers, by file name, loading again only those changed since
+/// What each Script in `library` registers, in their order, loading again only those changed since
 /// `registry` last found them, or every one when `is_forced`. Each is loaded by `tsuzuri`, the
 /// app's own executable, through `steps`, and a work file in `work`.
 pub async fn scan(
-    dir: &Path,
+    library: &ScriptLibrary,
     registry: &ScriptRegistry,
     steps: &impl Steps,
     tsuzuri: &Path,
     work: &Path,
     is_forced: bool,
 ) -> Result<Vec<ScannedScript>, Failure> {
-    let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
-        Ok(entries) => entries
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == SCRIPT_EXTENSION)
-            })
-            .collect(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
-        Err(error) => return Err(error.into()),
-    };
-    paths.sort();
+    let files = library.files()?;
     let _work = WorkDir::try_new(work)?;
     let mut scanned = Vec::new();
-    for path in paths {
+    for file in &files {
+        let path = library.path(file)?;
         let source = std::fs::read_to_string(&path)?;
         let hash = source_hash(&source);
-        let known = registry.0.lock().unwrap().get(&path).cloned();
+        let known = registry.0.lock().unwrap().get(file).cloned();
         let script = match known {
             Some((known_hash, script)) if known_hash == hash && !is_forced => script,
-            _ => scan_script(&path, &source, steps, tsuzuri, work).await,
+            _ => scan_script(file, &path, &source, steps, tsuzuri, work).await,
         };
         registry
             .0
             .lock()
             .unwrap()
-            .insert(path, (hash, script.clone()));
+            .insert(file.clone(), (hash, script.clone()));
         scanned.push(script);
     }
-    registry.0.lock().unwrap().retain(|path, _| path.exists());
+    let mut found = registry.0.lock().unwrap();
+    found.retain(|file, _| files.contains(file));
     Ok(scanned)
-}
-
-/// The file name of the Script at `path`, which names it to the user.
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 fn source_hash(source: &str) -> u64 {
@@ -212,14 +171,14 @@ fn source_hash(source: &str) -> u64 {
 }
 
 async fn scan_script(
+    file: &ScriptFile,
     path: &Path,
     source: &str,
     steps: &impl Steps,
     tsuzuri: &Path,
     work: &Path,
 ) -> ScannedScript {
-    let name = file_name(path);
-    let output = work.join(format!("{name}.json"));
+    let output = work.join(format!("{}.json", file.name));
     let registrations = match ApiVersion::declared_in(source) {
         Err(failure) => Err(failure),
         Ok(declared) if !declared.is_loadable() => {
@@ -253,12 +212,12 @@ async fn scan_script(
     };
     match registrations {
         Ok(registrations) => ScannedScript {
-            name,
+            file: file.clone(),
             registrations,
             failure: None,
         },
         Err(failure) => ScannedScript {
-            name,
+            file: file.clone(),
             registrations: vec![],
             failure: Some(failure),
         },
@@ -296,7 +255,9 @@ fn step_args<const N: usize>(
 /// or being cancelled stays, each a step of the Undo History.
 pub struct MacroMode<'a> {
     pub tsuzuri: &'a Path,
-    pub script: &'a Path,
+    /// Where it and the Scripts it asks for are kept.
+    pub library: &'a ScriptLibrary,
+    pub script: &'a ScriptFile,
     pub id: &'a str,
     /// Where a Macro it runs is found.
     pub registry: &'a ScriptRegistry,
@@ -402,7 +363,7 @@ impl MacroMode<'_> {
         let text = make_export_text(
             run.ports(),
             self.tsuzuri,
-            &script,
+            &self.library.path(&script)?,
             &params.id,
             &input,
             &caller.work.join("export"),
@@ -416,9 +377,9 @@ impl MacroMode<'_> {
     /// The Script whose Export Format `caller` means by `id`, with its label and extension.
     fn export_format(
         &self,
-        caller: &Path,
+        caller: &ScriptFile,
         id: &str,
-    ) -> Result<(PathBuf, String, String), ScriptFailure> {
+    ) -> Result<(ScriptFile, String, String), ScriptFailure> {
         let found = self
             .registry
             .resolve_registration(caller, |registration| registration.is_export_format(id));
@@ -457,7 +418,12 @@ impl MacroMode<'_> {
             std::fs::create_dir_all(work)?;
             let exchange = MacroExchange::new(work);
             exchange.write_snapshot(snapshot)?;
-            let args = step_args("macro", script, id, [work, self.output]);
+            let args = step_args(
+                "macro",
+                &self.library.path(script)?,
+                id,
+                [work, self.output],
+            );
             let mut step = RunningStep::start(ports, SCRIPT_STEP, self.tsuzuri, &args)?;
             let mut last_refusal = None;
             while step
@@ -548,7 +514,11 @@ impl MacroMode<'_> {
     }
 
     /// The Script whose Macro `caller` means by `id`, refused when `caller` cannot run it.
-    fn resolve_macro(&self, caller: &RunningMacro<'_>, id: &str) -> Result<PathBuf, ScriptFailure> {
+    fn resolve_macro(
+        &self,
+        caller: &RunningMacro<'_>,
+        id: &str,
+    ) -> Result<ScriptFile, ScriptFailure> {
         let found = self
             .registry
             .resolve_registration(caller.script, |registration| registration.is_macro(id));
@@ -566,7 +536,7 @@ impl MacroMode<'_> {
 
 /// A Macro a Macro Mode is running: the one the user started, or one that a running Macro asked for.
 struct RunningMacro<'a> {
-    script: &'a Path,
+    script: &'a ScriptFile,
     id: &'a str,
     /// Where it and the app leave each other files, a directory of its own within the Mode's.
     work: &'a Path,
@@ -576,7 +546,7 @@ struct RunningMacro<'a> {
 
 impl RunningMacro<'_> {
     /// Whether the Macro `id` of `script` is this one or one waiting for it.
-    fn is_in_call_stack(&self, script: &Path, id: &str) -> bool {
+    fn is_in_call_stack(&self, script: &ScriptFile, id: &str) -> bool {
         (self.script == script && self.id == id)
             || self
                 .caller
@@ -710,12 +680,14 @@ fn internal_failure(error: serde_json::Error) -> Failure {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, LazyLock};
 
     use tokio::sync::mpsc::{channel, Receiver, Sender};
     use tokio::sync::oneshot;
 
+    use super::library::SCRIPTS_DIR;
     use super::*;
     use crate::model_source::ModelSource;
     use crate::project::{ProjectOptions, RunningMode};
@@ -914,7 +886,7 @@ mod tests {
         steps: &InProcessSteps,
     ) -> Vec<ScannedScript> {
         scan(
-            &dir.path().join(SCRIPTS_DIR),
+            &library_in(dir),
             registry,
             steps,
             Path::new("tsuzuri"),
@@ -923,6 +895,24 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    /// The Scripts folder of `dir`, and the one of the Project there.
+    fn library_in(dir: &TempDir) -> ScriptLibrary {
+        ScriptLibrary {
+            user_dir: dir.path().join(SCRIPTS_DIR),
+            project_dir: Some(dir.path().join(".tsuzuri").join(SCRIPTS_DIR)),
+        }
+    }
+
+    /// The Script at `path`, as the user's own in a library of its folder.
+    fn library_holding(path: &Path) -> (ScriptLibrary, ScriptFile) {
+        let library = ScriptLibrary {
+            user_dir: path.parent().unwrap().to_path_buf(),
+            project_dir: None,
+        };
+        let name = path.file_name().unwrap().to_str().unwrap();
+        (library, ScriptFile::of_user(name))
     }
 
     fn scripts_in(name: &str, scripts: &[(&str, &str)]) -> TempDir {
@@ -952,7 +942,7 @@ mod tests {
             scripts,
             [
                 ScannedScript {
-                    name: "a.rb".to_string(),
+                    file: ScriptFile::of_user("a.rb"),
                     registrations: vec![Registration::Macro {
                         id: "merge_runs".to_string(),
                         label: "merge_runs".to_string()
@@ -960,7 +950,7 @@ mod tests {
                     failure: None,
                 },
                 ScannedScript {
-                    name: "b.rb".to_string(),
+                    file: ScriptFile::of_user("b.rb"),
                     registrations: vec![],
                     failure: Some(ScriptFailure::Raised {
                         message: "b.rb:1: boom".to_string()
@@ -1000,11 +990,11 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
         });
         let (registry, steps) = (ScriptRegistry::default(), InProcessSteps::default());
-        let (scripts_dir, work) = (dir.path().join(SCRIPTS_DIR), dir.path().join("work"));
+        let (library, work) = (library_in(&dir), dir.path().join("work"));
         let scan_again = || {
             scan_and_announce(
                 app.handle(),
-                &scripts_dir,
+                &library,
                 &registry,
                 &steps,
                 Path::new("tsuzuri"),
@@ -1145,8 +1135,10 @@ mod tests {
         let (dir, current, script) = macro_fixture("sr-macro-run");
         let lock = ModeLock::default();
         let run = lock.begin(InProcessSteps::default()).await;
+        let (library, script) = library_holding(&script);
         let mode = MacroMode {
             tsuzuri: Path::new("tsuzuri"),
+            library: &library,
             script: &script,
             id: "merge_runs",
             registry: &NO_SCRIPTS,
@@ -1191,8 +1183,10 @@ mod tests {
         std::fs::write(&script, source).unwrap();
         let lock = ModeLock::default();
         let run = lock.begin(InProcessSteps::default()).await;
+        let (library, script) = library_holding(&script);
         let mode = MacroMode {
             tsuzuri: Path::new("tsuzuri"),
+            library: &library,
             script: &script,
             id: "edit",
             registry: &NO_SCRIPTS,
@@ -1390,8 +1384,10 @@ mod tests {
         .unwrap();
         let lock = ModeLock::default();
         let run = lock.begin(InProcessSteps::default()).await;
+        let (library, script) = library_holding(&script);
         let mode = MacroMode {
             tsuzuri: Path::new("tsuzuri"),
+            library: &library,
             script: &script,
             id: "edit",
             registry: &NO_SCRIPTS,
@@ -1525,6 +1521,21 @@ mod tests {
             scan_dir(&self.dir, &self.registry, &InProcessSteps::default()).await;
         }
 
+        /// As `add_scripts` does, to the Scripts folder of the Project.
+        async fn add_project_scripts(&self, scripts: &[(&str, &str)]) {
+            std::fs::create_dir_all(self.project_script("")).unwrap();
+            for (file, source) in scripts {
+                std::fs::write(self.project_script(file), source).unwrap();
+            }
+            scan_dir(&self.dir, &self.registry, &InProcessSteps::default()).await;
+        }
+
+        /// The Script `file` in the Scripts folder of the Project.
+        fn project_script(&self, file: &str) -> PathBuf {
+            let dir = library_in(&self.dir).project_dir.unwrap();
+            dir.join(file)
+        }
+
         /// The Script `file` in the Scripts folder.
         fn script(&self, file: &str) -> PathBuf {
             self.dir.path().join(SCRIPTS_DIR).join(file)
@@ -1570,10 +1581,28 @@ mod tests {
             self.run_script_beside(&script, "edit", meanwhile).await
         }
 
-        /// Runs the Macro `id` of `script` with the second Segment checked, beside `meanwhile`.
+        /// Runs the Macro `id` of the Script at `script` with the second Segment checked, beside
+        /// `meanwhile`.
         async fn run_script_beside(
             &self,
             script: &Path,
+            id: &str,
+            meanwhile: impl std::future::Future<Output = ()>,
+        ) -> Result<(), Failure> {
+            let (library, file) = library_holding(script);
+            let project_dir = library_in(&self.dir).project_dir;
+            let library = ScriptLibrary {
+                project_dir,
+                ..library
+            };
+            self.run_file_beside(&library, &file, id, meanwhile).await
+        }
+
+        /// Runs the Macro `id` of `script` in `library` as `run_script_beside` does.
+        async fn run_file_beside(
+            &self,
+            library: &ScriptLibrary,
+            script: &ScriptFile,
             id: &str,
             meanwhile: impl std::future::Future<Output = ()>,
         ) -> Result<(), Failure> {
@@ -1616,6 +1645,7 @@ mod tests {
             };
             let mode = MacroMode {
                 tsuzuri: Path::new("tsuzuri"),
+                library,
                 script,
                 id,
                 registry: &self.registry,
@@ -2172,20 +2202,34 @@ mod tests {
             ("lines.rb", "Tsuzuri.format(:lines) { '' }"),
             ("main.rb", main),
             ("a.rb", SHORTEN),
-            ("b.rb", SHORTEN),
         ];
         let fixture = TaskMacro::with_scripts("sr-run-unknown", &scripts).await;
+        fixture.add_project_scripts(&[("a.rb", SHORTEN)]).await;
 
         let result = fixture.run_main().await;
 
         assert_eq!(
             result,
             Err(raised(
-                "main.rb:6: ambiguous-macro (id: shorten, scripts: [\"a.rb\",\"b.rb\"]) / \
+                "main.rb:6: ambiguous-macro (id: shorten, scripts: [\
+                 {\"origin\":\"user\",\"name\":\"a.rb\"},\
+                 {\"origin\":\"project\",\"name\":\"a.rb\"}]) / \
                  macro-not-found (id: lines)"
             ))
         );
         assert_eq!(fixture.texts("ep01.srt"), ["你好", "世界"]);
+    }
+
+    // @behavior SR-134
+    #[tokio::test]
+    async fn runs_a_macro_of_a_script_of_the_same_name_in_the_other_folder() {
+        let main = "Tsuzuri.macro(:main) { |c| c.run(:shorten) }";
+        let fixture = TaskMacro::with_scripts("sr-run-same-name", &[("main.rb", main)]).await;
+        fixture.add_project_scripts(&[("main.rb", SHORTEN)]).await;
+
+        fixture.run_main().await.unwrap();
+
+        assert_eq!(fixture.texts("ep01.srt"), ["你好"]);
     }
 
     // @behavior SR-116
@@ -2513,8 +2557,10 @@ mod tests {
         let script = example("merge_runs.rb");
         let lock = ModeLock::default();
         let run = lock.begin(InProcessSteps::default()).await;
+        let (library, script) = library_holding(&script);
         let mode = MacroMode {
             tsuzuri: Path::new("tsuzuri"),
+            library: &library,
             script: &script,
             id: "merge_runs",
             registry: &NO_SCRIPTS,
@@ -2553,8 +2599,10 @@ mod tests {
         let script = example("merge_runs.rb");
         let lock = ModeLock::default();
         let run = lock.begin(InProcessSteps::default()).await;
+        let (library, script) = library_holding(&script);
         let mode = MacroMode {
             tsuzuri: Path::new("tsuzuri"),
+            library: &library,
             script: &script,
             id: "merge_runs",
             registry: &NO_SCRIPTS,
@@ -2589,9 +2637,11 @@ mod tests {
         let current = project_in(&dir);
         let lock = ModeLock::default();
         let run = lock.begin(InProcessSteps::default()).await;
+        let (library, script) = library_holding(script);
         let mode = MacroMode {
             tsuzuri: Path::new("tsuzuri"),
-            script,
+            library: &library,
+            script: &script,
             id: "merge_runs",
             registry: &NO_SCRIPTS,
             checked_segments: vec![],
@@ -2958,20 +3008,6 @@ mod tests {
         assert_eq!(
             transcript_by(&script, "sr-example-transcript-join", srt).await,
             "[00:00:00] Speaker 1\n內容A，內容B，內容C\n\n[00:00:03]\n內容D\n\n[00:00:04] Speaker 2\n內容E\n"
-        );
-    }
-
-    // @behavior SR-032
-    #[test]
-    fn refuses_a_script_name_reaching_outside_the_folder() {
-        let dir = Path::new("/settings/scripts");
-        assert_eq!(
-            [
-                script_path(dir, "../settings.json").is_err(),
-                script_path(dir, "a/b.rb").is_err(),
-                script_path(dir, "interview.rb").is_ok(),
-            ],
-            [true, true, true]
         );
     }
 }

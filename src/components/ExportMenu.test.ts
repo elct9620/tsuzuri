@@ -108,7 +108,7 @@ describe("ExportMenu", () => {
   it("saves the text of an Export Format with the Plain Text choices", async () => {
     scripts = [
       {
-        name: "interview.rb",
+        file: { origin: "user", name: "interview.rb" },
         registrations: [
           {
             kind: "export-format",
@@ -138,7 +138,7 @@ describe("ExportMenu", () => {
       },
       {
         request: {
-          script: "interview.rb",
+          script: { origin: "user", name: "interview.rb" },
           id: "tsv_numbered",
           has_speakers: true,
           has_blank_lines: false,
@@ -153,7 +153,7 @@ describe("ExportMenu", () => {
     showNotifications();
     scripts = [
       {
-        name: "interview.rb",
+        file: { origin: "user", name: "interview.rb" },
         registrations: [
           {
             kind: "export-format",
@@ -178,7 +178,10 @@ describe("ExportMenu", () => {
     ]).toEqual([
       ["interview.rb 有輸出"],
       "開啟輸出",
-      { directory: translatedProject.directory, script: "interview.rb" },
+      {
+        directory: translatedProject.directory,
+        script: { origin: "user", name: "interview.rb" },
+      },
     ]);
   });
 

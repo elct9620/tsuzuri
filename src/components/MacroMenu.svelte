@@ -1,6 +1,6 @@
 <!--
   @component
-  The Macros menu: each Macro this machine's Scripts register, run on the Current Resource with the
+  The Macros menu: each Macro the Scripts register, run on the Current Resource with the
   Checked Segments. It reads the Scripts as it appears, as it opens, as the window comes back into
   focus, as after adding a Script in the file manager, and as a scan elsewhere finds them changed,
   so a Script added or edited since shows as it is now; it stays out of the way while no Script
@@ -20,6 +20,7 @@
   } from "#/ipc/scripts.ts";
   import { t } from "#/i18n.ts";
   import { closeMenu } from "#/ui/menu.ts";
+  import { scriptLabel } from "#/ui/scripts.ts";
   import { attempt } from "#/state/notification.svelte.ts";
   import { editingSession, editingState, taskRun } from "#/state/context.ts";
   import ScriptMenuItem from "#/components/ScriptMenuItem.svelte";
@@ -80,10 +81,10 @@
       tabindex="-1"
       class="menu dropdown-content z-10 w-max min-w-52 rounded-box bg-base-100 shadow-md"
     >
-      {#each macros as macro (`${macro.script}:${macro.id}`)}
+      {#each macros as macro (`${scriptLabel(macro.script)}:${macro.id}`)}
         <ScriptMenuItem
           label={macro.label}
-          script={macro.script}
+          script={scriptLabel(macro.script)}
           disabled={!isOffered || run.isBusy}
           choose={(item) => start(macro, item)}
         />

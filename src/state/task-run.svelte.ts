@@ -11,8 +11,10 @@ import {
 import {
   hasScriptOutput,
   openScriptOutput,
+  type ScriptFile,
   type ScriptMacro,
 } from "#/ipc/scripts.ts";
+import { scriptLabel } from "#/ui/scripts.ts";
 import { t } from "#/i18n.ts";
 import { failureCode } from "#/ui/failure.ts";
 import {
@@ -34,7 +36,7 @@ const MESSAGES_BY_TASK: Record<TaskKind, string> = {
 /** Opening what `script` just printed in the Project at `directory`, or none when it printed nothing. */
 async function outputAction(
   directory: string,
-  script: string,
+  script: ScriptFile,
 ): Promise<NotificationAction | undefined> {
   if (!(await hasScriptOutput(directory, script))) return undefined;
   return {
@@ -111,7 +113,7 @@ export class TaskRun {
     this.#end();
     if (action)
       notify({
-        title: t("script.printed", { script }),
+        title: t("script.printed", { script: scriptLabel(script) }),
         kind: "success",
         action,
       });

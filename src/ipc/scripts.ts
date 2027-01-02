@@ -1,35 +1,37 @@
 import type * as bindings from "#/ipc/bindings.ts";
 import { commands } from "#/ipc/bindings.ts";
 
+export type ScriptFile = bindings.ScriptFile;
+
 export type ScannedScript = bindings.ScannedScript;
 
 export type Registration = bindings.Registration;
 
 export type ExportFormatRequest = bindings.ExportFormatRequest;
 
-/** A Macro a Script registers, with the file of the Script it is in. */
+/** A Macro a Script registers, with the Script it is in. */
 export interface ScriptMacro {
-  script: string;
+  script: ScriptFile;
   id: string;
   label: string;
 }
 
-/** An Export Format a Script registers, with the file of the Script it is in. */
+/** An Export Format a Script registers, with the Script it is in. */
 export interface ScriptExportFormat extends ScriptMacro {
   extension: string;
 }
 
-/** What each of this machine's Scripts registers, loading again those changed since the last scan, or all when `isForced`. */
+/** What each Script registers, loading again those changed since the last scan, or all when `isForced`. */
 export function scanScripts(isForced: boolean): Promise<ScannedScript[]> {
   return commands.scanScripts(isForced);
 }
 
 /** The Macros `scripts` register, in the order they were found. */
 export function scriptMacros(scripts: ScannedScript[]): ScriptMacro[] {
-  return scripts.flatMap(({ name, registrations }) =>
+  return scripts.flatMap(({ file, registrations }) =>
     registrations.flatMap((registration) =>
       registration.kind === "macro"
-        ? [{ script: name, id: registration.id, label: registration.label }]
+        ? [{ script: file, id: registration.id, label: registration.label }]
         : [],
     ),
   );
@@ -39,12 +41,12 @@ export function scriptMacros(scripts: ScannedScript[]): ScriptMacro[] {
 export function scriptExportFormats(
   scripts: ScannedScript[],
 ): ScriptExportFormat[] {
-  return scripts.flatMap(({ name, registrations }) =>
+  return scripts.flatMap(({ file, registrations }) =>
     registrations.flatMap((registration) =>
       registration.kind === "export-format"
         ? [
             {
-              script: name,
+              script: file,
               id: registration.id,
               label: registration.label,
               extension: registration.extension,
@@ -79,7 +81,7 @@ export function exportFormatPath(extension: string): Promise<string> {
 /** Whether the last run of `script` in the Project at `directory` printed anything. */
 export function hasScriptOutput(
   directory: string,
-  script: string,
+  script: ScriptFile,
 ): Promise<boolean> {
   return commands.hasScriptOutput(directory, script);
 }
@@ -87,7 +89,7 @@ export function hasScriptOutput(
 /** Opens what the last run of `script` in the Project at `directory` printed with the system's text viewer. */
 export async function openScriptOutput(
   directory: string,
-  script: string,
+  script: ScriptFile,
 ): Promise<void> {
   await commands.openScriptOutput(directory, script);
 }

@@ -377,7 +377,7 @@ A Ruby file in the `scripts` folder of the app's settings that registers Export 
 
 ### Script Output
 
-What a run of a Script prints with `p`, `print` or `puts`, kept in the Project's `.tsuzuri/logs/` in a file named after the Script, such as `interview.rb.log`. It may hold a subtitle's text, so it is kept apart from the log, which users attach to a report. What a Macro prints while another runs it goes among what that one prints. Each run starts it over, a run that prints nothing leaves none, and a scan keeps none.
+What a run of a Script prints with `p`, `print` or `puts`, kept in the Project's `.tsuzuri/logs/` in a file named after the Script, such as `interview.rb.log`, or `interview.rb.project.log` for a Script of the Project. It may hold a subtitle's text, so it is kept apart from the log, which users attach to a report. What a Macro prints while another runs it goes among what that one prints. Each run starts it over, a run that prints nothing leaves none, and a scan keeps none.
 
 ### Export Format
 

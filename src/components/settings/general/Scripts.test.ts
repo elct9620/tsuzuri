@@ -12,7 +12,7 @@ describe("Scripts", () => {
 
   const scripts: ScannedScript[] = [
     {
-      name: "interview.rb",
+      file: { origin: "user", name: "interview.rb" },
       registrations: [
         { kind: "macro", id: "merge_runs", label: "合併連續發言" },
         { kind: "export-format", id: "tsv", label: "TSV", extension: "tsv" },
@@ -20,7 +20,7 @@ describe("Scripts", () => {
       failure: null,
     },
     {
-      name: "broken.rb",
+      file: { origin: "user", name: "broken.rb" },
       registrations: [],
       failure: {
         kind: "unsupported-api-version",

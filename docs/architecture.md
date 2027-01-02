@@ -320,6 +320,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | — | `script` | 應用 | 掃描、巨集與匯出格式的用例 |
 | `script/` | `snapshot` | 領域 | 快照與段落的轉換 |
 | `script/` | `registry` | 領域 | 註冊的項目、API 版本 |
+| `script/` | `library` | 轉接 | 腳本資料夾與其中的檔案 |
 | `script/` | `exchange` | 轉接 | 巨集與 App 來回的檔案 |
 | `script/` | `interpreter` | 轉接 | mruby 與 prelude |
 | `script/` | `output` | 轉接 | 腳本輸出的檔案 |

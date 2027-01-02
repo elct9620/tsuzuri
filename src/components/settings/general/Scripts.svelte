@@ -13,6 +13,7 @@
   } from "#/ipc/scripts.ts";
   import { t } from "#/i18n.ts";
   import { scriptFailureMessage } from "#/ui/failure.ts";
+  import { scriptLabel } from "#/ui/scripts.ts";
   import { attempt } from "#/state/notification.svelte.ts";
   import SettingName from "#/components/settings/SettingName.svelte";
 
@@ -67,9 +68,9 @@
         </tr>
       </thead>
       <tbody>
-        {#each scripts as script (script.name)}
+        {#each scripts as script (scriptLabel(script.file))}
           <tr>
-            <td class="font-mono text-xs">{script.name}</td>
+            <td class="font-mono text-xs">{scriptLabel(script.file)}</td>
             {#if script.failure !== null}
               <td class="text-error">{scriptFailureMessage(script.failure)}</td>
             {:else}

@@ -1,0 +1,122 @@
+//! Where the Scripts a run may use are kept.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use super::registry::{ScriptFile, ScriptOrigin};
+use crate::failure::Failure;
+
+/// The directory of Scripts, under the app's settings for the user's own, and under a Project's
+/// `.tsuzuri` for those it carries.
+pub const SCRIPTS_DIR: &str = "scripts";
+/// The extension a Script file has.
+const SCRIPT_EXTENSION: &str = "rb";
+
+/// The folders Scripts are kept in, as they are when a scan or a run starts.
+#[derive(Debug, Clone, Default)]
+pub struct ScriptLibrary {
+    /// The user's own, offered with every Project.
+    pub user_dir: PathBuf,
+    /// The open Project's, none when it offers none.
+    pub project_dir: Option<PathBuf>,
+}
+
+impl ScriptLibrary {
+    /// Every Script there is, the user's own before the Project's, each by file name. A folder that
+    /// is not there holds none.
+    pub fn files(&self) -> io::Result<Vec<ScriptFile>> {
+        let mut files = Vec::new();
+        for origin in [ScriptOrigin::User, ScriptOrigin::Project] {
+            let Some(dir) = self.dir(origin) else {
+                continue;
+            };
+            let entries = match std::fs::read_dir(dir) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            files.extend(
+                entries
+                    .filter_map(|entry| Some(entry.ok()?.path()))
+                    .filter(|path| has_script_extension(path) && path.is_file())
+                    .filter_map(|path| path.file_name()?.to_str().map(str::to_string))
+                    .map(|name| ScriptFile { origin, name }),
+            );
+        }
+        files.sort();
+        Ok(files)
+    }
+
+    /// Where `script` is, refused when its name reaches outside its folder.
+    pub fn path(&self, script: &ScriptFile) -> Result<PathBuf, Failure> {
+        self.dir(script.origin)
+            .map(|dir| (dir, dir.join(&script.name)))
+            .filter(|(dir, path)| path.parent() == Some(dir) && has_script_extension(path))
+            .map(|(_, path)| path)
+            .ok_or_else(|| Failure::Internal {
+                detail: format!("{script:?} is not in a Scripts folder"),
+            })
+    }
+
+    fn dir(&self, origin: ScriptOrigin) -> Option<&Path> {
+        match origin {
+            ScriptOrigin::User => Some(&self.user_dir),
+            ScriptOrigin::Project => self.project_dir.as_deref(),
+        }
+    }
+}
+
+fn has_script_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == SCRIPT_EXTENSION)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    // @behavior SR-032
+    #[test]
+    fn refuses_a_script_name_reaching_outside_the_folder() {
+        let library = ScriptLibrary {
+            user_dir: PathBuf::from("/settings/scripts"),
+            project_dir: Some(PathBuf::from("/lecture/.tsuzuri/scripts")),
+        };
+        for origin in [ScriptOrigin::User, ScriptOrigin::Project] {
+            let is_found = |name: &str| {
+                let name = name.to_string();
+                library.path(&ScriptFile { origin, name }).is_ok()
+            };
+            assert_eq!(
+                ["../settings.json", "a/b.rb", "/bin/a.rb", "interview.rb"].map(is_found),
+                [false, false, false, true]
+            );
+        }
+    }
+
+    // @behavior SR-132
+    #[test]
+    fn lists_the_users_scripts_before_the_projects() {
+        let dir = TempDir::new("script-library");
+        let library = ScriptLibrary {
+            user_dir: dir.path().join("user"),
+            project_dir: Some(dir.path().join("project")),
+        };
+        for file in ["user/b.rb", "project/a.rb", "project/b.rb", "project/c.txt"] {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        std::fs::create_dir(dir.path().join("project/tools.rb")).unwrap();
+
+        assert_eq!(
+            library.files().unwrap(),
+            [
+                ScriptFile::of_user("b.rb"),
+                ScriptFile::of_project("a.rb"),
+                ScriptFile::of_project("b.rb"),
+            ]
+        );
+    }
+}

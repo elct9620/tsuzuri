@@ -44,7 +44,7 @@ describe("MacroMenu", () => {
   });
   let project: ProjectView;
   const interview: ScannedScript = {
-    name: "interview.rb",
+    file: { origin: "user", name: "interview.rb" },
     registrations: [
       { kind: "macro", id: "merge_runs", label: "合併連續發言" },
       { kind: "export-format", id: "tsv", label: "TSV", extension: "tsv" },
@@ -108,6 +108,31 @@ describe("MacroMenu", () => {
     expect(item.textContent).toBe("合併連續發言interview.rb");
   });
 
+  // @behavior SR-135
+  it("tells a Project's Script from the user's own of the same name", async () => {
+    scripts = [
+      interview,
+      { ...interview, file: { origin: "project", name: "interview.rb" } },
+    ];
+    await show();
+    const items = screen.getAllByRole("button", {
+      hidden: true,
+      name: /合併連續發言/,
+    });
+
+    items[1].click();
+    await settle();
+
+    expect([items.map((item) => item.textContent), sent("run_macro")]).toEqual([
+      ["合併連續發言interview.rb", "合併連續發言interview.rb（專案）"],
+      {
+        script: { origin: "project", name: "interview.rb" },
+        id: "merge_runs",
+        checkedSegments: [],
+      },
+    ]);
+  });
+
   // @behavior SR-034
   it("stays out of the way while no Script registers a Macro", async () => {
     scripts = [{ ...interview, registrations: [interview.registrations[1]] }];
@@ -126,7 +151,11 @@ describe("MacroMenu", () => {
     await settle();
 
     expect([sent("run_macro"), session.checkedIndexes]).toEqual([
-      { script: "interview.rb", id: "merge_runs", checkedSegments: [1] },
+      {
+        script: { origin: "user", name: "interview.rb" },
+        id: "merge_runs",
+        checkedSegments: [1],
+      },
       [],
     ]);
   });
@@ -169,7 +198,10 @@ describe("MacroMenu", () => {
 
     expect([titles, sent("open_script_output")]).toEqual([
       ["interview.rb 有輸出"],
-      { directory: project.directory, script: "interview.rb" },
+      {
+        directory: project.directory,
+        script: { origin: "user", name: "interview.rb" },
+      },
     ]);
   });
 

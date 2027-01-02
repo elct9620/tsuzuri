@@ -12,7 +12,11 @@ import { projectOf, resourceOf } from "#/testing/project.ts";
 import { renderFollowingProject } from "#/testing/following-project.ts";
 import { pageContext } from "#/state/context.ts";
 import ExportMenu from "#/components/ExportMenu.svelte";
-import { notifications, showNotifications } from "#/testing/notifications.ts";
+import {
+  notificationAction,
+  notifications,
+  showNotifications,
+} from "#/testing/notifications.ts";
 import { settle } from "#/testing/settle.ts";
 
 describe("ExportMenu", () => {
@@ -23,6 +27,7 @@ describe("ExportMenu", () => {
   let failingCommand: string | null;
   let unfollow: () => void;
   let scripts: ScannedScript[];
+  let hasOutput: boolean;
 
   const sent = (command: string) =>
     calls.find((call) => call.command === command)?.args;
@@ -68,6 +73,7 @@ describe("ExportMenu", () => {
   beforeEach(async () => {
     project = null;
     scripts = [];
+    hasOutput = false;
     calls = [];
     failingCommand = null;
     localStorage.clear();
@@ -79,6 +85,7 @@ describe("ExportMenu", () => {
           return Promise.reject({ code: "io", detail: "denied" });
         if (command === "current_project") return project;
         if (command === "scan_scripts") return scripts;
+        if (command === "has_script_output") return hasOutput;
         if (command === "export_format_path") return "/talks/lecture.tsv";
         if (command === "export_path")
           return (args as { format: string }).format === "plain_text"
@@ -138,6 +145,40 @@ describe("ExportMenu", () => {
         },
         path: "/subtitles/out.srt",
       },
+    ]);
+  });
+
+  // @behavior SR-087
+  it("offers to open what an Export Format printed", async () => {
+    showNotifications();
+    scripts = [
+      {
+        name: "interview.rb",
+        registrations: [
+          {
+            kind: "export-format",
+            id: "tsv_numbered",
+            label: "TSV（編號）",
+            extension: "tsv",
+          },
+        ],
+        failure: null,
+      },
+    ];
+    hasOutput = true;
+    await show(translatedProject);
+
+    screen.getByRole("button", { hidden: true, name: /TSV（編號）/ }).click();
+    await settle();
+
+    expect([
+      notifications(),
+      notificationAction(0)?.textContent?.trim(),
+      sent("has_script_output"),
+    ]).toEqual([
+      ["interview.rb 有輸出"],
+      "開啟輸出",
+      { directory: translatedProject.directory, script: "interview.rb" },
     ]);
   });
 

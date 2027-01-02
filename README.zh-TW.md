@@ -174,7 +174,7 @@ Hugging Face 快取和其他 Hugging Face 工具共用，已經在裡面的檔�
 
 ### 腳本除錯
 
-腳本印出的內容寫進專案資料夾裡的檔案，每次執行都重新開始。錯誤會寫出檔名與行號，例如 `interview.rb:12: undefined method`。
+腳本印出的內容寫進專案資料夾裡的檔案，每次執行都重新開始，執行後的通知可以直接開啟。錯誤會寫出檔名與行號，例如 `interview.rb:12: undefined method`。
 
 ```ruby
 # interview.rb

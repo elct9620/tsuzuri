@@ -744,3 +744,57 @@ A value of the wrong kind is found only once Tsuzuri reads the request, after th
 | Given | a Macro of `interview.rb` whose second edit, on line 3, returns a Segment starting at `-5` |
 | When | it runs |
 | Then | it fails with `interview.rb:3:` and the value `-5` |
+
+## `SR-082` Offering to open what a Macro printed
+
+Its file is in a directory the file managers of macOS and Linux hide, so the Notification leads there.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macro 合併連續發言 of `interview.rb`, which prints while it runs |
+| When | it ends and the user chooses 開啟輸出 |
+| Then | the Notification reads `interview.rb 有輸出`, and what it printed opens in the system's text viewer |
+
+## `SR-083` Offering what a Macro printed before it failed
+
+What it printed shows how far it came, so it is offered where the reason is read, in the one Notification that stays until closed.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro of `interview.rb`, which prints and then raises `boom` on line 2 |
+| When | it runs |
+| Then | one Notification says it did not finish and why, and offers 開啟輸出 |
+
+## `SR-084` Offering what a Macro printed before it was cancelled
+
+| Step | Statement |
+| --- | --- |
+| Given | a running Macro that has printed |
+| When | the user cancels it |
+| Then | one Notification says it was cancelled, and offers 開啟輸出 |
+
+## `SR-085` Saying nothing of a Macro that printed nothing
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro that prints nothing |
+| When | it runs and ends |
+| Then | no Notification is shown |
+
+## `SR-086` Keeping a Script's output among the Project's logs
+
+Tsuzuri hands the file to the system to open, which picks the program by its extension, so whatever a Script is called, the file is a `.log` in `.tsuzuri/logs/`.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Project at `lecture`, and Scripts named `../../run.rb` and `/bin/run.sh` |
+| When | where each prints is worked out |
+| Then | it is `run.rb.log` and `run.sh.log` in the Project's `.tsuzuri/logs/` |
+
+## `SR-087` Offering to open what an Export Format printed
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format of `interview.rb`, which prints while it runs |
+| When | its text is saved |
+| Then | the Notification reads `interview.rb 有輸出`, and offers 開啟輸出 |

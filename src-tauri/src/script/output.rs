@@ -4,16 +4,18 @@ use std::path::{Path, PathBuf};
 
 /// Where a Project keeps what its runs of Scripts print, in a directory the Resource list never
 /// reads.
-const LOGS_DIR: &str = ".tsuzuri/logs";
+const LOGS_DIR: [&str; 2] = [".tsuzuri", "logs"];
 /// The extension added to a Script's own for the file holding what it prints.
 const OUTPUT_EXTENSION: &str = "log";
 
 /// Where `script` prints in the Project at `directory`, whichever directory it is in itself.
 pub fn output_path(directory: &Path, script: &Path) -> PathBuf {
     let name = script.with_added_extension(OUTPUT_EXTENSION);
-    directory
-        .join(LOGS_DIR)
-        .join(name.file_name().unwrap_or_default())
+    // Part by part, as Windows' explorer opens no path with a `/` in it.
+    let mut path = directory.to_path_buf();
+    path.extend(LOGS_DIR);
+    path.push(name.file_name().unwrap_or_default());
+    path
 }
 
 /// Removes what the last run printed to `path`, so the run about to start leaves only its own.
@@ -83,6 +85,17 @@ mod tests {
                 true,
                 false
             )
+        );
+    }
+
+    // @behavior SR-086
+    #[test]
+    fn stays_in_the_projects_logs_whatever_the_script_is_called() {
+        let directory = Path::new("lecture");
+
+        assert_eq!(
+            ["../../run.rb", "/bin/run.sh"].map(|script| output_path(directory, Path::new(script))),
+            ["run.rb.log", "run.sh.log"].map(|name| directory.join(".tsuzuri/logs").join(name))
         );
     }
 

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, State};
 
@@ -112,6 +112,24 @@ pub fn export_format_path(
     extension: String,
 ) -> Result<PathBuf, Failure> {
     current.export_format_path(&extension)
+}
+
+/// Whether the last run of `script` in the Project at `directory` printed anything.
+#[tauri::command]
+#[specta::specta]
+pub fn has_script_output(directory: PathBuf, script: String) -> bool {
+    output_path(&directory, Path::new(&script)).is_file()
+}
+
+/// Opens what the last run of `script` in the Project at `directory` printed.
+#[tauri::command]
+#[specta::specta]
+pub fn open_script_output(directory: PathBuf, script: String) -> Result<(), Failure> {
+    let path = output_path(&directory, Path::new(&script));
+    // The opener says nothing about a file that is gone.
+    std::fs::metadata(&path)?;
+    open_in_system(&path)?;
+    Ok(())
 }
 
 /// Opens this machine's Scripts folder, made first when it is not there yet.

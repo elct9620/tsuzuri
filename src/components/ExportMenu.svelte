@@ -99,7 +99,8 @@
     item: EventTarget | null,
   ): Promise<void> {
     closeMenu(item);
-    if (run.isBusy) return;
+    if (run.isBusy || !project) return;
+    const { directory } = project;
     let path = null as string | null;
     const isChosen = await attempt(t("toolbar.notExported"), async () => {
       path = await save({
@@ -109,19 +110,16 @@
     });
     if (!isChosen || path === null) return;
     const chosenPath: string = path;
-    await run.perform(
-      "script",
-      () =>
-        runExportFormat(
-          {
-            script: format.script,
-            id: format.id,
-            has_speakers: hasTextSpeakers,
-            has_blank_lines: hasTextBlankLines,
-          },
-          chosenPath,
-        ),
-      format.label,
+    await run.runScript(format, directory, () =>
+      runExportFormat(
+        {
+          script: format.script,
+          id: format.id,
+          has_speakers: hasTextSpeakers,
+          has_blank_lines: hasTextBlankLines,
+        },
+        chosenPath,
+      ),
     );
   }
 

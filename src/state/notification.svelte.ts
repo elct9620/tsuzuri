@@ -23,6 +23,12 @@ const MOST_SHOWN = 5;
 
 export type NotificationKind = "success" | "warning" | "error";
 
+/** Something a Notification offers to do about what it says. */
+export interface NotificationAction {
+  label: string;
+  run: () => void;
+}
+
 /** What one Notification says: what happened, and optionally why or the values it came to. */
 export interface Notification {
   title: string;
@@ -32,7 +38,7 @@ export interface Notification {
   /** Each a name and its value, one row each under the title. */
   items?: [string, string][];
   /** Something the user may do about it, within reach while the pointer or focus rests on the Notification. */
-  action?: { label: string; run: () => void };
+  action?: NotificationAction;
 }
 
 /** A Notification in the corner, told apart from another saying the same by its `id`. */
@@ -87,9 +93,18 @@ export function notify(notification: Notification): void {
   notificationStack.add(notification);
 }
 
-/** Says `title` did not happen and why, as a warning for a refusal and an error for a fault. */
-export function notifyFailure(title: string, error: unknown): void {
-  notify({ title, detail: failureMessage(error), kind: failureKind(error) });
+/** Says `title` did not happen and why, as a warning for a refusal and an error for a fault, offering `action` when given. */
+export function notifyFailure(
+  title: string,
+  error: unknown,
+  action?: NotificationAction,
+): void {
+  notify({
+    title,
+    detail: failureMessage(error),
+    kind: failureKind(error),
+    action,
+  });
 }
 
 /** Runs `action`, saying under `title` why it failed, and answers whether it succeeded. */

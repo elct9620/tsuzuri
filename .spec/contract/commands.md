@@ -150,6 +150,22 @@ Where an Export Format saves the Current Resource unless the user picks elsewher
 pub fn export_format_path(current: State<'_, CurrentProject>, extension: String) -> Result<PathBuf, Failure> {}
 ```
 
+## `has_script_output`
+
+Whether the last run of the Script file `script` in the Project at `directory` printed anything, which the webview asks once a Macro or an Export Format has ended, failed or been cancelled.
+
+```rust
+pub fn has_script_output(directory: PathBuf, script: String) -> bool {}
+```
+
+## `open_script_output`
+
+Open what the last run of the Script file `script` in the Project at `directory` printed in the system's text viewer, refused when it is not there. Only a `.log` file in the Project's `.tsuzuri/logs/` is ever opened.
+
+```rust
+pub fn open_script_output(directory: PathBuf, script: String) -> Result<(), Failure> {}
+```
+
 ## `open_scripts_directory`
 
 Open the `scripts` folder of the app's settings in the system's file manager, making it first when it is not there.

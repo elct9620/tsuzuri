@@ -174,7 +174,7 @@ A script reads a copy of the subtitles and returns new Segments or text, which T
 
 ### Script debugging
 
-What a script prints goes to a file in the project folder, started over each time the script runs. An error names its file and line, such as `interview.rb:12: undefined method`.
+What a script prints goes to a file in the project folder, started over each time the script runs. The notification after the run opens it. An error names its file and line, such as `interview.rb:12: undefined method`.
 
 ```ruby
 # interview.rb

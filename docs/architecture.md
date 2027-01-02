@@ -219,7 +219,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `progress.rs` 與 `Progress` 放在同一檔的 `AppHandle` 實作 | 只發兩個事件，放一起最清楚 |
 | `failure.rs` 把 `tauri::Error` 轉成 `Failure` | 統一轉換指令的錯誤 |
 | 轉錄與辨識指令請常駐 llama-server 釋放模型 | 一次只載入一個模型（`docs/design.md` 6.4） |
-| `system_opener` 直接執行系統程式 | 開啟目錄與網頁，不是元件 |
+| `system_opener` 直接執行系統程式 | 開啟目錄、網頁與文字檔，不是元件 |
 | 各情境的設定檔經 `json_settings` | 同一種讀寫 |
 | 模型下載與清單的指令直接用 `hub` | 只有傳輸，沒有規則 |
 | `current_project` 補上預設模型位置 | 專案不引用工具鏈 |

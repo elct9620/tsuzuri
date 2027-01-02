@@ -1183,3 +1183,13 @@ An Export Format may write a translation, whose Speakers the Translation Glossar
 | Given | a Macro on `ep01`, shown with its `en` translation, and a glossary calling `阿福` `Fu` in `en` |
 | When | `ep02`, which has no translation, is selected, and the Macro exports |
 | Then | the Export Format is told that `阿福` is called `Fu` |
+
+## `SR-131` Taking a recording to a transcript with the example Macro
+
+It holds no rule of its own: it runs one example and saves in another, so each stays the place to change how it works.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/export_interview_transcript.rb` beside `transcribe_interview.rb` and `transcript.rb`, and a media file with no subtitle in which two Speakers are heard |
+| When | its Macro runs, and the user picks a path |
+| Then | the file holds the translated subtitle under each Speaker's turn |

@@ -1512,12 +1512,17 @@ mod tests {
         /// As `new` makes, with each of `scripts` found in the Scripts folder.
         async fn with_scripts(name: &str, scripts: &[(&str, &str)]) -> TaskMacro {
             let fixture = TaskMacro::new(name, Replies::default());
-            std::fs::create_dir_all(fixture.script("")).unwrap();
-            for (file, source) in scripts {
-                std::fs::write(fixture.script(file), source).unwrap();
-            }
-            scan_dir(&fixture.dir, &fixture.registry, &InProcessSteps::default()).await;
+            fixture.add_scripts(scripts).await;
             fixture
+        }
+
+        /// Writes each of `scripts` to the Scripts folder, and scans it.
+        async fn add_scripts(&self, scripts: &[(&str, &str)]) {
+            std::fs::create_dir_all(self.script("")).unwrap();
+            for (file, source) in scripts {
+                std::fs::write(self.script(file), source).unwrap();
+            }
+            scan_dir(&self.dir, &self.registry, &InProcessSteps::default()).await;
         }
 
         /// The Script `file` in the Scripts folder.
@@ -2681,10 +2686,9 @@ mod tests {
         assert_eq!(lengths, [54, 36]);
     }
 
-    /// What the example Macro taking a recording to a translated subtitle leaves of `ep01`, in which
-    /// whisper-cli hears `INTERVIEW` and the diarize Step one Speaker until 2.5 s, where a second
-    /// takes over halfway through the third Segment: its original and its English texts.
-    async fn interview_translated(name: &str, srt: Option<&str>) -> [Vec<String>; 2] {
+    /// A Project of `ep01`, in which whisper-cli hears `INTERVIEW` and the diarize Step one Speaker
+    /// until 2.5 s, where a second takes over halfway through the third Segment.
+    fn interview_recording(name: &str, srt: Option<&str>) -> TaskMacro {
         let mut fixture =
             TaskMacro::of_media_translated(name, srt, Some(INTERVIEW), numbered_replies());
         let turn = |start_ms, end_ms, speaker| SpeakerTurn {
@@ -2693,6 +2697,13 @@ mod tests {
             speaker,
         };
         fixture.components.turns = Some(vec![turn(0, 2_500, 0), turn(2_500, 5_000, 1)]);
+        fixture
+    }
+
+    /// What the example Macro taking a recording to a translated subtitle leaves of `ep01` in
+    /// `interview_recording`: its original and its English texts.
+    async fn interview_translated(name: &str, srt: Option<&str>) -> [Vec<String>; 2] {
+        let fixture = interview_recording(name, srt);
         fixture
             .run_script_beside(
                 &example("transcribe_interview.rb"),
@@ -2717,6 +2728,36 @@ mod tests {
 
         assert_eq!(originals, ["內容A，內容B。", "內容C", "內容D，內容E"]);
         assert_eq!(translations, ["Line 0", "Line 1", "Line 2"]);
+    }
+
+    // @behavior SR-131
+    #[tokio::test]
+    async fn takes_a_recording_to_a_transcript_with_the_example_macro() {
+        let mut fixture = interview_recording("sr-example-transcript", None);
+        let names = [
+            "export_interview_transcript.rb",
+            "transcribe_interview.rb",
+            "transcript.rb",
+        ];
+        let sources = names.map(|name| std::fs::read_to_string(example(name)).unwrap());
+        let scripts: Vec<(&str, &str)> = names
+            .into_iter()
+            .zip(sources.iter().map(String::as_str))
+            .collect();
+        fixture.add_scripts(&scripts).await;
+        fixture.save_dialog.answer = Some(Some(fixture.picked_path()));
+
+        let script = fixture.script("export_interview_transcript.rb");
+        fixture
+            .run_script_beside(&script, "export_interview_transcript", async {})
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fixture.picked_text().unwrap(),
+            "[00:00:00] Speaker 1\n內容A，內容B。內容C\nLine 0 Line 1\n\n\
+             [00:00:03] Speaker 2\n內容D，內容E\nLine 2\n"
+        );
     }
 
     // @behavior SR-107

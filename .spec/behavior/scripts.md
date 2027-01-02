@@ -993,3 +993,29 @@ A sentence cut in two translates badly, so a run long enough ends where a senten
 | Given | `examples/scripts/transcribe_interview.rb`, and a media file whose subtitle holds a whole sentence of 39 characters, then one sentence cut into Segments of 18 and 11 |
 | When | its Macro runs |
 | Then | the subtitle holds the first sentence alone, and the second joined |
+
+## `SR-110` Keeping each subtitle before a Macro first changes it
+
+A Script may be someone else's and changes a whole subtitle at once, while the Undo History ends with the Project. So each subtitle is kept as the Macro found it, whatever the Project Options say and whether or not a Backup of it was kept since the Project was opened.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Current Resource `ep01` with an `en` translation, the first Segment's text then its translation edited since the Project was opened |
+| When | a Macro edits `ep01` twice |
+| Then | `.tsuzuri/history/` holds one more Overwrite of `ep01.srt` and one more of `ep01.en.srt`, each as it was before the Macro |
+
+## `SR-111` Keeping nothing for a Macro that changes nothing
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro that reads the Snapshot, and whose edit returns `nil` |
+| When | it runs |
+| Then | `.tsuzuri/history/` holds no Backup |
+
+## `SR-112` Keeping one Backup of a subtitle a Macro transcribes over
+
+| Step | Statement |
+| --- | --- |
+| Given | a Project with or without the Project Option of keeping a subtitle about to be overwritten, whose media file has a subtitle |
+| When | a Macro transcribes it, then edits what was transcribed |
+| Then | `.tsuzuri/history/` holds one Overwrite, the subtitle as it was before the Macro |

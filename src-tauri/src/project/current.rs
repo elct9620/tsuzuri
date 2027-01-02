@@ -13,6 +13,7 @@ use super::history::UndoHistory;
 use super::mode_hold::{
     is_always_written, is_written_by_edit, ModeHold, ModeProgress, RunningMode,
 };
+use super::opened_project::resource_by_name;
 use super::versions::{ComparedCue, RevertPart, SubtitleVersions};
 use super::{
     translation_only, translation_srt, BackupKind, CleanupScope, DiarizationTarget, ExportKind,
@@ -31,7 +32,7 @@ use crate::transcript::{Segment, Transcript, WrittenText};
 enum ResultBackup {
     /// As a Mode keeps its output: before, as the Project Options ask, and afterwards as an Output.
     ModeOutput,
-    /// As an edit does: once before Tsuzuri first changes it since the Project was opened.
+    /// As an edit does: before, as `BackupPolicy::FirstChange` says.
     FirstChange,
 }
 
@@ -490,19 +491,26 @@ impl CurrentProject {
     }
 
     /// Holds every subtitle of the Current Resource for a Macro to edit, answering the Snapshot it
-    /// reads, with the Checked Segments at `checked_segments`.
+    /// reads, with the Checked Segments at `checked_segments`. Each subtitle is taken as not
+    /// kept yet, so the first change the Macro makes to it keeps it as the Macro found it.
     pub fn hold_for_macro(
         &self,
         checked_segments: Vec<usize>,
     ) -> Result<(MacroTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
-        let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
+        let project = held_project.project.as_mut().ok_or(Failure::NoProject)?;
         let name = project.current()?.name.clone();
         let target = MacroTarget {
             directory: project.directory.clone(),
             snapshot: project.script_snapshot(&name, checked_segments)?,
             name,
         };
+        if let Some(resource) = resource_by_name(&project.resources, &target.name) {
+            let translations = resource.translations.iter().map(|(_, path)| path);
+            for subtitle in resource.subtitle.iter().chain(translations) {
+                project.backups.forget(subtitle);
+            }
+        }
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
             &target.name,

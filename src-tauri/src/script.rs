@@ -513,10 +513,12 @@ mod tests {
 
     use super::*;
     use crate::model_source::ModelSource;
-    use crate::project::RunningMode;
+    use crate::project::{ProjectOptions, RunningMode};
     use crate::segment_change::SegmentChange;
     use crate::steps::{ModeLock, StepEvent};
-    use crate::test_support::{directory_of, project_in, Response, TempDir};
+    use crate::test_support::{
+        backups, directory_of, overwrite_backups, project_in, Response, TempDir,
+    };
     use crate::toolchain::{Choices, ModelSettings, ModelSlot, Resolver, FFMPEG, LLAMA, WHISPER};
     use crate::transcript::Transcript;
     use crate::transcription::settings::TranscriptionSettings;
@@ -1049,6 +1051,22 @@ mod tests {
         assert_eq!(steps, [0, 1, 2]);
     }
 
+    // @behavior SR-111
+    #[tokio::test]
+    async fn keeps_no_backup_for_a_macro_that_changes_nothing() {
+        let (dir, current, _script) = macro_fixture("sr-macro-reads");
+
+        run_edits(
+            &dir,
+            &current,
+            "Tsuzuri.macro(:edit) { |c| c.snapshot.segments.size; c.edit { |s| nil } }",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(backups(dir.path()), []);
+    }
+
     // @behavior SR-088
     #[tokio::test]
     async fn starts_a_macro_on_a_resource_without_a_subtitle() {
@@ -1573,6 +1591,31 @@ mod tests {
                 vec!["你好", "世界"]
             ]
         );
+    }
+
+    // @behavior SR-112
+    #[tokio::test]
+    async fn keeps_one_backup_of_a_subtitle_a_macro_transcribes_over() {
+        for is_overwrite_backed_up in [false, true] {
+            let name = format!("sr-transcribe-backup-{is_overwrite_backed_up}");
+            let fixture = TaskMacro::of_media(&name, Some(TWO_CUES), Some(TWO_LINES));
+            let options = ProjectOptions {
+                is_overwrite_backed_up,
+                ..ProjectOptions::default()
+            };
+            fixture.current.set_options(options).unwrap();
+
+            fixture
+                .run("c.transcribe; c.edit { |s| s.segments.take(1) }")
+                .await
+                .unwrap();
+
+            let kept: Vec<String> = overwrite_backups(fixture.dir.path())
+                .into_iter()
+                .map(|(_, content)| content)
+                .collect();
+            assert_eq!(kept, [TWO_CUES]);
+        }
     }
 
     // @behavior SR-093

@@ -424,7 +424,7 @@ impl Project {
 
     /// Keeps `subtitle` of the named Resource before a transcription or translation writes over
     /// it: what a change made elsewhere replaced first, then the file as it is, every time when
-    /// the Project Options ask for it and else once since the Project was opened.
+    /// the Project Options ask for it and else before its first change.
     pub(super) fn keep_before_mode_writes(
         &mut self,
         name: &str,
@@ -435,7 +435,7 @@ impl Project {
     }
 
     /// How a Mode keeps the subtitles it writes over: every time when the Project Options ask for
-    /// it, else once since the Project was opened.
+    /// it, else before its first change.
     pub(super) fn mode_backup_policy(&self) -> BackupPolicy {
         match self.options.is_overwrite_backed_up {
             true => BackupPolicy::EveryWrite,
@@ -443,8 +443,8 @@ impl Project {
         }
     }
 
-    /// Keeps `subtitle` as an Overwrite Backup before Tsuzuri first changes it since the Project
-    /// was opened.
+    /// Keeps `subtitle` as an Overwrite Backup before its first change, as
+    /// `BackupPolicy::FirstChange` counts it.
     pub(super) fn back_up_first_change(&mut self, subtitle: &Path) -> Result<(), Failure> {
         self.keep_before_write(subtitle, BackupPolicy::FirstChange)
     }

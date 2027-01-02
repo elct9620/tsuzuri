@@ -35,6 +35,8 @@ export const commands = {
 	 *  trust is listed without loading it.
 	 */
 	scanScripts: (isForced: boolean) => __TAURI_INVOKE<ScannedScript[]>("scan_scripts", { isForced }),
+	/**  What `script` holds now, for the user to read. */
+	scriptContent: (script: ScriptFile) => __TAURI_INVOKE<ScriptContentView>("script_content", { script }),
 	/**
 	 *  Trusts a Project's Script on this machine as it was when `digest` was told of it, so a change
 	 *  made since is not trusted unseen.
@@ -742,6 +744,13 @@ export type ScannedScript = {
 	is_trusted: boolean,
 	registrations: Registration[],
 	failure: ScriptFailure | null,
+};
+
+/**  What a Script holds, as the user reads it before trusting it by its digest. */
+export type ScriptContentView = {
+	text: string,
+	digest: string,
+	is_trusted: boolean,
 };
 
 /**  Why a Script does not load or run. */

@@ -1303,13 +1303,14 @@
 
 ```
   Scripts                      [Open folder] [Scan again]
-  +------------------+-------------------+------------+
-  | Script           | Provides          | Trust      |
-  +------------------+-------------------+------------+
-  | interview.rb     | 2 macros, 1 format| -          |
-  | broken.rb  (!)   | needs API 2.0     | -          |
-  | lab.rb (project) | 1 macro           | [Trust...] |
-  +------------------+-------------------+------------+
+  +------------------+-------------------+----------------+
+  | Script           | Provides          | Trust          |
+  +------------------+-------------------+----------------+
+  | interview.rb     | 2 macros, 1 format| -              |
+  | broken.rb        | needs API 2.0     | -              |
+  | lab.rb (project) | loads once trusted| [View] [Trust] |
+  | tsv.rb (project) | 1 format          | Trusted [View] |
+  +------------------+-------------------+----------------+
 ```
 
 | 部分 | 內容 | 元件 |
@@ -1318,9 +1319,31 @@
 | 載入失敗 | 標紅並寫出原因與行號 | text-error |
 | 開啟資料夾 | 這台電腦的 `scripts/` | btn |
 | 重新掃描 | 全部重掃 | btn |
-| 信任 | Project 的腳本才有 | btn |
+| 已信任 | Project 的腳本才有 | badge |
+| 查看、信任 | Project 的腳本才有 | btn |
 
-這台電腦的腳本不必信任，Project 的腳本依內容 hash 信任，改了要再信任。規則見 `docs/design.md` 14.7。分區的說明會指出腳本輸出在哪裡（`docs/design.md` 14.10.1）。
+這台電腦的腳本不必信任，Project 的腳本信任後才會載入，規則見 `docs/design.md` 14.7.1。分區的說明會指出 Project 的腳本放在哪裡、腳本輸出在哪裡。
+
+#### 7.9.1 查看腳本
+
+「查看」在 App 內顯示腳本的內容，讀完可以直接信任。
+
+```
+  ┌ lab.rb (project) ────────────────────────────┐
+  │ Once trusted, its macros are in the menus    │
+  │ ┌──────────────────────────────────────────┐ │
+  │ │ Tsuzuri.macro :steps do |context|        │ │
+  │ └──────────────────────────────────────────┘ │
+  │                              [Close] [Trust] │
+  └──────────────────────────────────────────────┘
+```
+
+| 部分 | 內容 | 元件 |
+|---|---|---|
+| 內容 | 唯讀，不換行 | modal、textarea |
+| 信任 | 信任畫面上的內容，已信任時沒有 | btn-primary |
+
+不交給系統開啟，因為 Windows 以副檔名決定程式，裝了 Ruby 時開啟 `.rb` 可能就是執行它。
 
 ## 8 匯出選單
 

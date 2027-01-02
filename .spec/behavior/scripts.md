@@ -1315,3 +1315,31 @@ A menu may still show what the last scan found.
 | Given | a Macro refused as `untrusted-script`, naming the Project's `lab.rb` |
 | When | the failure is shown |
 | Then | it names `lab.rb（專案）` and points to the Scripts section of the settings |
+
+## `SR-146` Reading what a Script holds
+
+What the user reads and what they trust are told by one digest.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Project's `lab.rb`, holding `p 1` and never trusted |
+| When | its content is asked for |
+| Then | it is that text with its SHA-256, untrusted, and nothing of it runs |
+
+## `SR-147` Trusting a Project's Script from the settings
+
+| Step | Statement |
+| --- | --- |
+| Given | the untrusted `lab.rb` of the Project in the settings' list of Scripts |
+| When | its Trust button is pressed |
+| Then | the digest the list was made with is trusted, and the list shows `lab.rb` trusted with what it registers |
+
+## `SR-148` Reading a Project's Script before trusting it
+
+The file may change while the user reads it, so what is trusted is what the dialog shows.
+
+| Step | Statement |
+| --- | --- |
+| Given | the untrusted `lab.rb` of the Project, changed since the list was made |
+| When | its View button is pressed, then Trust in the dialog |
+| Then | the dialog shows the text, which cannot be edited, and trusts the digest of that text |

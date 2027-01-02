@@ -5,6 +5,8 @@ export type ScriptFile = bindings.ScriptFile;
 
 export type ScannedScript = bindings.ScannedScript;
 
+export type ScriptContentView = bindings.ScriptContentView;
+
 export type Registration = bindings.Registration;
 
 export type ExportFormatRequest = bindings.ExportFormatRequest;
@@ -24,6 +26,16 @@ export interface ScriptExportFormat extends ScriptMacro {
 /** What each Script registers, loading again those changed since the last scan, or all when `isForced`. */
 export function scanScripts(isForced: boolean): Promise<ScannedScript[]> {
   return commands.scanScripts(isForced);
+}
+
+/** What `script` holds now, for the user to read. */
+export function scriptContent(script: ScriptFile): Promise<ScriptContentView> {
+  return commands.scriptContent(script);
+}
+
+/** Trusts on this machine the Project's Script that held what `digest` tells; the next scan loads it. */
+export async function trustScript(digest: string): Promise<void> {
+  await commands.trustScript(digest);
 }
 
 /** The Macros `scripts` register, in the order they were found. */

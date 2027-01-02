@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::registry::{ScriptFailure, ScriptFile, ScriptOrigin};
@@ -127,7 +128,23 @@ pub struct ScriptContent {
     bytes: Vec<u8>,
 }
 
+/// What a Script holds, as the user reads it before trusting it by its digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct ScriptContentView {
+    pub text: String,
+    pub digest: String,
+    pub is_trusted: bool,
+}
+
 impl ScriptContent {
+    pub fn view(&self) -> ScriptContentView {
+        ScriptContentView {
+            text: self.text().into_owned(),
+            digest: self.digest.clone(),
+            is_trusted: self.is_trusted,
+        }
+    }
+
     /// The Ruby source, where a byte that is not text reads as `\u{fffd}`; the script Step refuses
     /// such a file itself.
     pub fn text(&self) -> Cow<'_, str> {
@@ -171,6 +188,33 @@ mod tests {
             );
         }
     }
+
+    // @behavior SR-146
+    #[test]
+    fn shows_the_content_it_is_trusted_by() {
+        let dir = TempDir::new("script-content");
+        let library = ScriptLibrary::load(dir.path(), Some(dir.path())).unwrap();
+        let scripts_dir = library.project_dir.clone().unwrap();
+        std::fs::create_dir_all(&scripts_dir).unwrap();
+        std::fs::write(scripts_dir.join("lab.rb"), "p 1\n").unwrap();
+
+        let view = library
+            .content(&ScriptFile::of_project("lab.rb"))
+            .unwrap()
+            .view();
+
+        assert_eq!(
+            view,
+            ScriptContentView {
+                text: "p 1\n".to_string(),
+                digest: DIGEST.to_string(),
+                is_trusted: false,
+            }
+        );
+    }
+
+    /// The SHA-256 of `p 1` on a line, as `sha256sum` writes it.
+    const DIGEST: &str = "41af5aa03b322d71de49ac7b46257d27ad38dfd3562031739024a0e7125c60f7";
 
     // @behavior SR-132
     #[test]

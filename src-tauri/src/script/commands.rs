@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 
-use super::library::{ScriptLibrary, SCRIPTS_DIR};
+use super::library::{ScriptContentView, ScriptLibrary, SCRIPTS_DIR};
 use super::output::{clear_output, output_path};
 use super::registry::ScriptFile;
 use super::trust::TrustedScripts;
@@ -42,6 +42,17 @@ pub async fn scan_scripts(
         is_forced,
     )
     .await
+}
+
+/// What `script` holds now, for the user to read.
+#[tauri::command]
+#[specta::specta]
+pub fn script_content(
+    app: AppHandle,
+    current: State<'_, CurrentProject>,
+    script: ScriptFile,
+) -> Result<ScriptContentView, Failure> {
+    Ok(script_library(&app, &current)?.content(&script)?.view())
 }
 
 /// Trusts a Project's Script on this machine as it was when `digest` was told of it, so a change

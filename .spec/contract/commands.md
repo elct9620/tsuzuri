@@ -126,9 +126,17 @@ What each Script registers, by its origin and file name, those in the `scripts` 
 pub async fn scan_scripts(app: AppHandle, current: State<'_, CurrentProject>, processes: State<'_, Processes>, registry: State<'_, ScriptRegistry>, is_forced: bool) -> Result<Vec<ScannedScript>, Failure> {}
 ```
 
+## `script_content`
+
+What the file of `script`, as `run_macro` takes one, holds now: its `text`, where a byte that is not text reads as U+FFFD, its `digest` as `scan_scripts` tells one, and whether it `is_trusted`. Nothing of it runs.
+
+```rust
+pub fn script_content(app: AppHandle, current: State<'_, CurrentProject>, script: ScriptFile) -> Result<ScriptContentView, Failure> {}
+```
+
 ## `trust_script`
 
-Trust on this machine every Project's Script whose file holds what `digest`, as `scan_scripts` tells it, was made of. A Script changed since has another digest, so it stays untrusted. It loads nothing; the next scan does.
+Trust on this machine every Project's Script whose file holds what `digest`, as `scan_scripts` or `script_content` tells it, was made of. A Script changed since has another digest, so it stays untrusted. It loads nothing; the next scan does.
 
 ```rust
 pub fn trust_script(app: AppHandle, digest: String) -> Result<(), Failure> {}

@@ -498,6 +498,7 @@ answer Phase timings
 | 規則 | 做法 |
 |---|---|
 | 一次一個 | `ModeLock::begin` |
+| 巨集執行巨集 | 沿用 hold 與 `ModeRun`，遞迴 `run_macro` |
 | 取消 | `cancel_task` 經 `ModeLock` |
 | 取消後 | 只結束它啟動的行程 |
 | 取波形 | 不是任務，不取鎖 |

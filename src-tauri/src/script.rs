@@ -1,8 +1,10 @@
 //! User Scripts: Export Formats and Macros written in Ruby, run in mruby apart from the app.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -75,6 +77,38 @@ impl ScriptRegistry {
             .into_iter()
             .map(|path| found[path].1.clone())
             .collect()
+    }
+
+    /// What `script` means by a name `is_named` tells, with the Script it is in: what it registers
+    /// by it itself, else what the one other Script does. Fails with the file names of the Scripts
+    /// when several others do, or with none when no Script does.
+    fn resolve_registration(
+        &self,
+        script: &Path,
+        is_named: impl Fn(&Registration) -> bool,
+    ) -> Result<(PathBuf, Registration), Vec<String>> {
+        let found = self.0.lock().unwrap();
+        let mut registrations: Vec<(&PathBuf, &Registration)> = found
+            .iter()
+            .filter_map(|(path, (_, scanned_script))| {
+                let mut registrations = scanned_script.registrations.iter();
+                Some((
+                    path,
+                    registrations.find(|registration| is_named(registration))?,
+                ))
+            })
+            .collect();
+        if registrations.iter().any(|(path, _)| *path == script) {
+            registrations.retain(|(path, _)| *path == script);
+        }
+        if let [(path, registration)] = registrations[..] {
+            return Ok((path.clone(), registration.clone()));
+        }
+        registrations.sort_by_key(|(path, _)| *path);
+        Err(registrations
+            .iter()
+            .map(|(path, _)| file_name(path))
+            .collect())
     }
 }
 
@@ -163,6 +197,13 @@ pub async fn scan(
     Ok(scanned)
 }
 
+/// The file name of the Script at `path`, which names it to the user.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 fn source_hash(source: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     source.hash(&mut hasher);
@@ -176,10 +217,7 @@ async fn scan_script(
     tsuzuri: &Path,
     work: &Path,
 ) -> ScannedScript {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = file_name(path);
     let output = work.join(format!("{name}.json"));
     let registrations = match ApiVersion::declared_in(source) {
         Err(failure) => Err(failure),
@@ -259,6 +297,8 @@ pub struct MacroMode<'a> {
     pub tsuzuri: &'a Path,
     pub script: &'a Path,
     pub id: &'a str,
+    /// Where a Macro it runs is found.
+    pub registry: &'a ScriptRegistry,
     pub checked_segments: Vec<usize>,
     pub work: &'a Path,
     /// Where the Script prints, which outlives `work`.
@@ -330,6 +370,143 @@ impl MacroMode<'_> {
             .inspect_err(|_| end_progress(run, project))?;
         project.macro_snapshot(target, checked_segments.to_vec())
     }
+
+    /// Runs `running_macro` in a Step of its own on `snapshot`, leaving there what it and what it
+    /// asked for wrote, however it ends. A Macro it asks to run is run the same way while it waits,
+    /// under the one hold the Mode has, so each writes as the one the user started does.
+    fn run_macro<'s, 'a: 's, P: Progress + Steps + Sync>(
+        &'s self,
+        run: &'s ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &'s MacroTarget,
+        running_macro: &'s RunningMacro<'s>,
+        snapshot: &'s mut Snapshot,
+        phases: &'s mut Phases,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Failure>> + Send + 's>> {
+        Box::pin(async move {
+            let ports = run.ports();
+            let RunningMacro {
+                script, id, work, ..
+            } = *running_macro;
+            std::fs::create_dir_all(work)?;
+            let exchange = MacroExchange::new(work);
+            exchange.write_snapshot(snapshot)?;
+            let args = step_args("macro", script, id, [work, self.output]);
+            let mut step = RunningStep::start(ports, SCRIPT_STEP, self.tsuzuri, &args)?;
+            let mut last_refusal = None;
+            while step
+                .next_stdout_line(|_| {})
+                .await
+                .map_err(script_failure)?
+                .is_some()
+            {
+                let mut speaker_turns = None;
+                let outcome = match exchange.request()? {
+                    MacroRequest::Edit { segments } => project.write_macro_edit(target, &segments),
+                    MacroRequest::Transcribe => {
+                        let result = self.transcribe(run, project, target).await;
+                        enter(ports, phases, Phase::Script);
+                        result
+                    }
+                    MacroRequest::Diarize => {
+                        let checked_segments = &snapshot.checked_segments;
+                        let result = self.diarize(run, project, target, checked_segments).await;
+                        enter(ports, phases, Phase::Script);
+                        result.map(|(written_snapshot, turns)| {
+                            speaker_turns = Some(turns);
+                            written_snapshot
+                        })
+                    }
+                    MacroRequest::Translate { to, segments } => {
+                        let checked_segments = &snapshot.checked_segments;
+                        let result = self
+                            .translate(run, project, target, to, segments, checked_segments)
+                            .await;
+                        enter(ports, phases, Phase::Script);
+                        result
+                    }
+                    MacroRequest::Run { id } => match self.resolve_macro(running_macro, &id) {
+                        Ok(script) => {
+                            let callee = RunningMacro {
+                                script: &script,
+                                id: &id,
+                                work: &work.join("run"),
+                                caller: Some(running_macro),
+                            };
+                            self.run_macro(run, project, target, &callee, snapshot, phases)
+                                .await
+                                .map(|()| snapshot.clone())
+                        }
+                        Err(failure) => Err(failure.into()),
+                    },
+                    MacroRequest::Fail => {
+                        return Err(last_refusal.unwrap_or_else(|| Failure::Internal {
+                            detail: "a Macro failed with a refusal it was never given".to_string(),
+                        }))
+                    }
+                };
+                let refusal = match outcome {
+                    Ok(written_snapshot) => {
+                        *snapshot = written_snapshot;
+                        ports.announce_project();
+                        None
+                    }
+                    Err(failure) => {
+                        // A Script that rescues this goes on from what the other program wrote.
+                        if failure == Failure::ChangedElsewhere {
+                            *snapshot = project.macro_snapshot(target, vec![])?;
+                        }
+                        let reason = refusal_reason(&failure);
+                        last_refusal = Some(failure);
+                        Some(reason)
+                    }
+                };
+                exchange.write_response(&MacroResponse {
+                    snapshot: snapshot.clone(),
+                    refusal,
+                    speaker_turns,
+                })?;
+                step.write_line(RESPONSE_LINE)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The Script whose Macro `caller` means by `id`, refused when `caller` cannot run it.
+    fn resolve_macro(&self, caller: &RunningMacro<'_>, id: &str) -> Result<PathBuf, ScriptFailure> {
+        let found = self
+            .registry
+            .resolve_registration(caller.script, |registration| registration.is_macro(id));
+        let id = id.to_string();
+        match found {
+            Ok((script, _)) if caller.is_in_call_stack(&script, &id) => {
+                Err(ScriptFailure::CircularMacroRun { id })
+            }
+            Ok((script, _)) => Ok(script),
+            Err(scripts) if scripts.is_empty() => Err(ScriptFailure::MacroNotFound { id }),
+            Err(scripts) => Err(ScriptFailure::AmbiguousMacro { id, scripts }),
+        }
+    }
+}
+
+/// A Macro a Macro Mode is running: the one the user started, or one that a running Macro asked for.
+struct RunningMacro<'a> {
+    script: &'a Path,
+    id: &'a str,
+    /// Where it and the app leave each other files, a directory of its own within the Mode's.
+    work: &'a Path,
+    /// The Macro waiting for it to end, none for the one the user started.
+    caller: Option<&'a RunningMacro<'a>>,
+}
+
+impl RunningMacro<'_> {
+    /// Whether the Macro `id` of `script` is this one or one waiting for it.
+    fn is_in_call_stack(&self, script: &Path, id: &str) -> bool {
+        (self.script == script && self.id == id)
+            || self
+                .caller
+                .is_some_and(|caller| caller.is_in_call_stack(script, id))
+    }
 }
 
 /// Shows the Resource as its files hold it again, once a task a Macro asked for failed partway.
@@ -357,76 +534,24 @@ impl Mode for MacroMode<'_> {
         target: MacroTarget,
         mut phases: Phases,
     ) -> Result<(), Failure> {
-        let ports = run.ports();
         run.keep(WorkDir::try_new(self.work)?);
-        let exchange = MacroExchange::new(self.work);
-        exchange.write_snapshot(&target.snapshot)?;
-        enter(ports, &mut phases, Phase::Script);
-        let args = step_args("macro", self.script, self.id, [self.work, self.output]);
-        let mut step = RunningStep::start(ports, SCRIPT_STEP, self.tsuzuri, &args)?;
+        enter(run.ports(), &mut phases, Phase::Script);
         let mut snapshot = target.snapshot.clone();
-        let mut last_refusal = None;
-        while step
-            .next_stdout_line(|_| {})
-            .await
-            .map_err(script_failure)?
-            .is_some()
-        {
-            let mut speaker_turns = None;
-            let outcome = match exchange.request()? {
-                MacroRequest::Edit { segments } => project.write_macro_edit(&target, &segments),
-                MacroRequest::Transcribe => {
-                    let result = self.transcribe(run, project, &target).await;
-                    enter(ports, &mut phases, Phase::Script);
-                    result
-                }
-                MacroRequest::Diarize => {
-                    let checked_segments = &snapshot.checked_segments;
-                    let result = self.diarize(run, project, &target, checked_segments).await;
-                    enter(ports, &mut phases, Phase::Script);
-                    result.map(|(written_snapshot, turns)| {
-                        speaker_turns = Some(turns);
-                        written_snapshot
-                    })
-                }
-                MacroRequest::Translate { to, segments } => {
-                    let checked_segments = &snapshot.checked_segments;
-                    let result = self
-                        .translate(run, project, &target, to, segments, checked_segments)
-                        .await;
-                    enter(ports, &mut phases, Phase::Script);
-                    result
-                }
-                MacroRequest::Fail => {
-                    return Err(last_refusal.unwrap_or_else(|| Failure::Internal {
-                        detail: "a Macro failed with a refusal it was never given".to_string(),
-                    }))
-                }
-            };
-            let refusal = match outcome {
-                Ok(written_snapshot) => {
-                    snapshot = written_snapshot;
-                    ports.announce_project();
-                    None
-                }
-                Err(failure) => {
-                    // A Script that rescues this goes on from what the other program wrote.
-                    if failure == Failure::ChangedElsewhere {
-                        snapshot = project.macro_snapshot(&target, vec![])?;
-                    }
-                    let reason = refusal_reason(&failure);
-                    last_refusal = Some(failure);
-                    Some(reason)
-                }
-            };
-            exchange.write_response(&MacroResponse {
-                snapshot: snapshot.clone(),
-                refusal,
-                speaker_turns,
-            })?;
-            step.write_line(RESPONSE_LINE)?;
-        }
-        Ok(())
+        let outermost_macro = RunningMacro {
+            script: self.script,
+            id: self.id,
+            work: self.work,
+            caller: None,
+        };
+        self.run_macro(
+            run,
+            project,
+            &target,
+            &outermost_macro,
+            &mut snapshot,
+            &mut phases,
+        )
+        .await
     }
 
     /// The Macro may have been translating.
@@ -436,9 +561,13 @@ impl Mode for MacroMode<'_> {
 }
 
 /// Why `failure` refused what a Macro asked for, as its Script reads it: the code the webview words
-/// it by, then the data beside it, as in `unordered-times (number: 2)`.
+/// it by, then the data beside it, as in `unordered-times (number: 2)`; what another Script raised
+/// reads as Ruby wrote it, with its own file and line.
 fn refusal_reason(failure: &Failure) -> String {
     let value = match failure {
+        Failure::Script {
+            failure: ScriptFailure::Raised { message },
+        } => return message.clone(),
         Failure::Script { failure } => serde_json::to_value(failure),
         other => serde_json::to_value(other),
     };
@@ -875,6 +1004,8 @@ mod tests {
         (dir, current, script)
     }
 
+    static NO_SCRIPTS: LazyLock<ScriptRegistry> = LazyLock::new(ScriptRegistry::default);
+
     static NO_RESIDENT: LazyLock<ResidentLlama> = LazyLock::new(ResidentLlama::default);
 
     /// Finds the Components of `choices`, and no other.
@@ -942,6 +1073,7 @@ mod tests {
             tsuzuri: Path::new("tsuzuri"),
             script: &script,
             id: "merge_runs",
+            registry: &NO_SCRIPTS,
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
@@ -986,6 +1118,7 @@ mod tests {
             tsuzuri: Path::new("tsuzuri"),
             script: &script,
             id: "edit",
+            registry: &NO_SCRIPTS,
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
@@ -1183,6 +1316,7 @@ mod tests {
             tsuzuri: Path::new("tsuzuri"),
             script: &script,
             id: "edit",
+            registry: &NO_SCRIPTS,
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
@@ -1231,6 +1365,7 @@ mod tests {
         translation_settings: TranslationSettings,
         resident: ResidentLlama,
         lock: ModeLock,
+        registry: ScriptRegistry,
     }
 
     impl TaskMacro {
@@ -1257,7 +1392,30 @@ mod tests {
                 llama,
                 dir,
                 lock: ModeLock::default(),
+                registry: ScriptRegistry::default(),
             }
+        }
+
+        /// As `new` makes, with each of `scripts` found in the Scripts folder.
+        async fn with_scripts(name: &str, scripts: &[(&str, &str)]) -> TaskMacro {
+            let fixture = TaskMacro::new(name, Replies::default());
+            std::fs::create_dir_all(fixture.script("")).unwrap();
+            for (file, source) in scripts {
+                std::fs::write(fixture.script(file), source).unwrap();
+            }
+            scan_dir(&fixture.dir, &fixture.registry, &InProcessSteps::default()).await;
+            fixture
+        }
+
+        /// The Script `file` in the Scripts folder.
+        fn script(&self, file: &str) -> PathBuf {
+            self.dir.path().join(SCRIPTS_DIR).join(file)
+        }
+
+        /// Runs the Macro `main` of `main.rb` in the Scripts folder.
+        async fn run_main(&self) -> Result<(), Failure> {
+            self.run_script_beside(&self.script("main.rb"), "main", async {})
+                .await
         }
 
         /// A Project of `ep01`, a media file with the subtitle `srt` when there is one, and
@@ -1342,6 +1500,7 @@ mod tests {
                 tsuzuri: Path::new("tsuzuri"),
                 script,
                 id,
+                registry: &self.registry,
                 checked_segments: vec![1],
                 work: &self.dir.path().join("work"),
                 output: &self.dir.path().join("script.log"),
@@ -1413,6 +1572,11 @@ mod tests {
                 .into_iter()
                 .map(|(_, _, speaker, _)| speaker.unwrap_or_default())
                 .collect()
+        }
+
+        /// What the last run printed.
+        fn output(&self) -> String {
+            std::fs::read_to_string(self.dir.path().join("script.log")).unwrap()
         }
 
         /// The texts of the subtitle `name`.
@@ -1825,6 +1989,207 @@ mod tests {
         assert_eq!(fixture.speakers(), ["阿福", "阿福"]);
     }
 
+    /// The failure of a Script that raised `message`.
+    fn raised(message: &str) -> Failure {
+        let message = message.to_string();
+        ScriptFailure::Raised { message }.into()
+    }
+
+    /// A Script whose Macro `shorten` keeps the first Segment, naming its method as `main.rb` may.
+    const SHORTEN: &str = "def changed(segments) = segments.take(1)
+        Tsuzuri.macro(:shorten) { |c| c.edit { |s| changed(s.segments) } }";
+
+    // @behavior SR-113
+    #[tokio::test]
+    async fn runs_a_macro_of_another_script() {
+        let main = "def changed(segments) = segments.map { |s| s.with(texts: { 'zh-TW' => '嗨' }) }
+            Tsuzuri.macro(:main) do |c|
+              answer = c.run(:shorten)
+              c.edit { |s| changed(s.segments) }
+              raise [answer, c.snapshot.segments.size].inspect
+            end";
+        let scripts = [("main.rb", main), ("shorten.rb", SHORTEN)];
+        let fixture = TaskMacro::with_scripts("sr-run", &scripts).await;
+
+        let result = fixture.run_main().await;
+
+        assert_eq!(result, Err(raised("main.rb:5: [nil, 1]")));
+        assert_eq!(fixture.texts("ep01.srt"), ["嗨"]);
+    }
+
+    // @behavior SR-114
+    #[tokio::test]
+    async fn runs_the_macro_of_its_own_script_before_one_of_another() {
+        let main = "Tsuzuri.macro(:shorten) { |c| c.edit { |s| [] } }
+            Tsuzuri.macro(:main) { |c| c.run(:shorten) }";
+        let scripts = [("main.rb", main), ("shorten.rb", SHORTEN)];
+        let fixture = TaskMacro::with_scripts("sr-run-own", &scripts).await;
+
+        fixture.run_main().await.unwrap();
+
+        assert!(fixture.texts("ep01.srt").is_empty());
+    }
+
+    // @behavior SR-115
+    #[tokio::test]
+    async fn refuses_to_run_a_macro_it_cannot_tell() {
+        let main = "def refusal(c, id)
+              c.run(id)
+            rescue Tsuzuri::Error => error
+              error.message
+            end
+            Tsuzuri.macro(:main) { |c| raise %i[shorten lines].map { |id| refusal(c, id) }.join(' / ') }";
+        let scripts = [
+            ("lines.rb", "Tsuzuri.format(:lines) { '' }"),
+            ("main.rb", main),
+            ("a.rb", SHORTEN),
+            ("b.rb", SHORTEN),
+        ];
+        let fixture = TaskMacro::with_scripts("sr-run-unknown", &scripts).await;
+
+        let result = fixture.run_main().await;
+
+        assert_eq!(
+            result,
+            Err(raised(
+                "main.rb:6: ambiguous-macro (id: shorten, scripts: [\"a.rb\",\"b.rb\"]) / \
+                 macro-not-found (id: lines)"
+            ))
+        );
+        assert_eq!(fixture.texts("ep01.srt"), ["你好", "世界"]);
+    }
+
+    // @behavior SR-116
+    #[tokio::test]
+    async fn refuses_to_run_a_macro_that_waits_for_it() {
+        let scripts = [
+            ("main.rb", "Tsuzuri.macro(:main) { |c| c.run(:back) }"),
+            (
+                "back.rb",
+                "Tsuzuri.macro(:back) { |c| c.edit { |s| s.segments.take(1) }; c.run(:main) }",
+            ),
+        ];
+        let fixture = TaskMacro::with_scripts("sr-run-circular", &scripts).await;
+
+        let result = fixture.run_main().await;
+
+        let id = "main".to_string();
+        assert_eq!(result, Err(ScriptFailure::CircularMacroRun { id }.into()));
+        assert_eq!(fixture.texts("ep01.srt"), ["你好"]);
+    }
+
+    // @behavior SR-117
+    #[tokio::test]
+    async fn hands_the_macro_it_runs_the_checked_segments() {
+        let scripts = [
+            (
+                "main.rb",
+                "Tsuzuri.macro(:main) { |c| c.run(:read); raise c.snapshot.checked.inspect }",
+            ),
+            (
+                "read.rb",
+                "Tsuzuri.macro(:read) { |c| p c.snapshot.checked }",
+            ),
+        ];
+        let fixture = TaskMacro::with_scripts("sr-run-checked", &scripts).await;
+
+        let result = fixture.run_main().await;
+
+        assert_eq!(result, Err(raised("main.rb:1: [1]")));
+        assert_eq!(fixture.output(), "[1]\n");
+    }
+
+    // @behavior SR-118
+    #[tokio::test]
+    async fn raises_why_the_macro_it_runs_failed_and_keeps_what_that_wrote() {
+        let failing =
+            "Tsuzuri.macro(:fail) { |c| c.edit { |s| s.segments.take(1) }; raise 'boom' }";
+        let rescuing = "Tsuzuri.macro(:main) do |c|
+              c.run(:fail)
+            rescue Tsuzuri::Error => error
+              raise [error.message, c.snapshot.segments.size].inspect
+            end";
+        let scripts = [("main.rb", rescuing), ("fail.rb", failing)];
+        let fixture = TaskMacro::with_scripts("sr-run-fails", &scripts).await;
+
+        let rescued = fixture.run_main().await;
+        let main = "Tsuzuri.macro(:main) { |c| c.run(:fail) }";
+        std::fs::write(fixture.script("main.rb"), main).unwrap();
+        let unrescued = fixture.run_main().await;
+
+        assert_eq!(
+            [rescued, unrescued],
+            [
+                Err(raised("main.rb:4: [\"fail.rb:1: boom\", 1]")),
+                Err(raised("fail.rb:1: boom"))
+            ]
+        );
+        assert_eq!(fixture.texts("ep01.srt"), ["你好"]);
+    }
+
+    // @behavior SR-119
+    #[tokio::test]
+    async fn undoes_what_a_macro_it_runs_wrote_a_step_at_a_time() {
+        let main = "Tsuzuri.macro(:main) { |c| c.run(:shorten); c.edit { |s| [] } }";
+        let scripts = [("main.rb", main), ("shorten.rb", SHORTEN)];
+        let fixture = TaskMacro::with_scripts("sr-run-undo", &scripts).await;
+
+        fixture.run_main().await.unwrap();
+        let mut steps = vec![fixture.texts("ep01.srt").len()];
+        for _ in 0..2 {
+            fixture.current.undo().unwrap();
+            steps.push(fixture.texts("ep01.srt").len());
+        }
+
+        assert_eq!(steps, [0, 1, 2]);
+        let kept: Vec<String> = overwrite_backups(fixture.dir.path())
+            .into_iter()
+            .map(|(_, content)| content)
+            .filter(|content| content == TWO_CUES)
+            .collect();
+        assert_eq!(kept.len(), 1);
+    }
+
+    // @behavior SR-120
+    #[tokio::test]
+    async fn prints_among_what_the_macro_running_it_prints() {
+        let scripts = [
+            (
+                "main.rb",
+                "Tsuzuri.macro(:main) { |c| p 1; c.run(:print); p 3 }",
+            ),
+            ("print.rb", "Tsuzuri.macro(:print) { |c| p 2 }"),
+        ];
+        let fixture = TaskMacro::with_scripts("sr-run-prints", &scripts).await;
+
+        fixture.run_main().await.unwrap();
+
+        assert_eq!(fixture.output(), "1\n2\n3\n");
+    }
+
+    // @behavior SR-121
+    #[tokio::test]
+    async fn cancels_the_macro_it_runs_with_it() {
+        let hanging =
+            "Tsuzuri.macro(:hang) { |c| c.edit { |s| s.segments.take(1) }; 30_000_000.times {} }";
+        let main = "Tsuzuri.macro(:main) { |c| c.run(:hang); c.edit { |s| [] } }";
+        let scripts = [("main.rb", main), ("hang.rb", hanging)];
+        let fixture = TaskMacro::with_scripts("sr-run-cancel", &scripts).await;
+
+        let result = fixture
+            .run_script_beside(&fixture.script("main.rb"), "main", async {
+                while fixture.texts("ep01.srt").len() > 1 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                fixture.lock.cancel();
+            })
+            .await;
+
+        assert_eq!(result, Err(Failure::ModeCancelled));
+        assert_eq!(fixture.texts("ep01.srt"), ["你好"]);
+        assert!(!fixture.dir.path().join("work").exists());
+    }
+
     // @behavior SR-031
     #[tokio::test]
     async fn writes_the_text_of_an_export_format() {
@@ -1898,6 +2263,7 @@ mod tests {
             tsuzuri: Path::new("tsuzuri"),
             script: &script,
             id: "merge_runs",
+            registry: &NO_SCRIPTS,
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
@@ -1936,6 +2302,7 @@ mod tests {
             tsuzuri: Path::new("tsuzuri"),
             script: &script,
             id: "merge_runs",
+            registry: &NO_SCRIPTS,
             checked_segments: vec![0],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
@@ -1970,6 +2337,7 @@ mod tests {
             tsuzuri: Path::new("tsuzuri"),
             script,
             id: "merge_runs",
+            registry: &NO_SCRIPTS,
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),

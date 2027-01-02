@@ -609,6 +609,11 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
       "腳本回傳的第 {{position}} 段開始早於前一段，沒有寫入",
     scriptUnheldLanguage:
       "腳本回傳了 {{language}} 的文字，但這個資源沒有這個語言的字幕，沒有寫入",
+    scriptMacroNotFound: "沒有腳本註冊巨集 {{id}}",
+    scriptAmbiguousMacro:
+      "{{scripts}} 都註冊了巨集 {{id}}，無法決定要執行哪一個",
+    scriptCircularMacroRun: "巨集 {{id}} 還在等這個巨集結束，不能再執行一次",
+    listSeparator: "、",
     modeRunning: "這個資源的任務正在寫入這份字幕，請等任務結束再改",
     cancelled: "任務已取消",
     noTranslationShown: "請先顯示要譯成的譯文",

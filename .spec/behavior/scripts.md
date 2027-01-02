@@ -48,7 +48,7 @@ A blank translation already counts as none when a subtitle is written, so the Sn
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.2` and a Script opening with `# tsuzuri-api: 1.0` |
+| Given | the app's script API at `1.3` and a Script opening with `# tsuzuri-api: 1.0` |
 | When | whether it loads is checked |
 | Then | it loads |
 
@@ -58,7 +58,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.2` and a Script opening with `# tsuzuri-api: 1.3` |
+| Given | the app's script API at `1.3` and a Script opening with `# tsuzuri-api: 1.4` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -66,7 +66,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.2` and a Script opening with `# tsuzuri-api: 2.0` |
+| Given | the app's script API at `1.3` and a Script opening with `# tsuzuri-api: 2.0` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -1019,3 +1019,103 @@ A Script may be someone else's and changes a whole subtitle at once, while the U
 | Given | a Project with or without the Project Option of keeping a subtitle about to be overwritten, whose media file has a subtitle |
 | When | a Macro transcribes it, then edits what was transcribed |
 | Then | `.tsuzuri/history/` holds one Overwrite, the subtitle as it was before the Macro |
+
+## `SR-113` Running a Macro of another Script
+
+A Script reuses what another one does without copying it. Each runs in an interpreter of its own, so methods of the same name do not replace each other.
+
+| Step | Statement |
+| --- | --- |
+| Given | `shorten.rb`, whose Macro `shorten` keeps the first Segment of two through its method `changed`, and `main.rb`, whose Macro runs `shorten` and then changes the text through a method `changed` of its own |
+| When | the Macro of `main.rb` runs |
+| Then | the call answers `nil`, and the subtitle holds the one Segment with the text changed |
+
+## `SR-114` Running the Macro of the Script's own before one of another
+
+A Script someone else adds later cannot change what a Script does with its own Macros.
+
+| Step | Statement |
+| --- | --- |
+| Given | `main.rb` and `shorten.rb` both registering the Macro `shorten` |
+| When | another Macro of `main.rb` runs `shorten` |
+| Then | the one of `main.rb` runs |
+
+## `SR-115` Refusing to run a Macro it cannot tell
+
+| Step | Statement |
+| --- | --- |
+| Given | `a.rb` and `b.rb` both registering the Macro `shorten`, and `lines.rb` registering `lines` as an Export Format |
+| When | a Macro of `main.rb` runs `shorten`, then `lines` |
+| Then | the calls raise `Tsuzuri::Error` reading `ambiguous-macro`, naming `a.rb` and `b.rb`, and `macro-not-found`, and the subtitle stays as it was |
+
+## `SR-116` Refusing to run a Macro that waits for the one asking
+
+Two Macros running each other would never end.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macro `main` running `back`, which keeps the first Segment of two and then runs `main` |
+| When | `main` runs |
+| Then | it fails as `circular-macro-run` naming `main`, and the subtitle holds that one Segment |
+
+## `SR-117` Handing the Macro it runs the Checked Segments
+
+| Step | Statement |
+| --- | --- |
+| Given | the second Segment checked, and a Macro running one that prints the positions checked |
+| When | the Macro runs |
+| Then | `[1]` is printed, and the Snapshot still has the second Segment checked |
+
+## `SR-118` Raising in the Script why the Macro it runs failed
+
+The error names the line of the Script it was raised in, which is where its author looks.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro running one of `fail.rb`, which keeps the first Segment of two and then raises `boom` on line 1 |
+| When | the Macro runs, rescuing the error or not |
+| Then | the call raises `Tsuzuri::Error` reading `fail.rb:1: boom`, the Snapshot and the subtitle hold that one Segment, and the Macro that does not rescue it fails with the same message |
+
+## `SR-119` Undoing what a Macro it runs wrote a step at a time
+
+However many Macros it takes, it is one run to the user, so one Backup holds what was there before it.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro running one that keeps the first Segment of two, and then returning none |
+| When | it runs, and the change is undone twice |
+| Then | the first undo brings back one Segment and the second both, and `.tsuzuri/history/` holds one Overwrite of the original, with both Segments |
+
+## `SR-120` Printing among what the Macro running it prints
+
+The Notification opens one file, so all that a run prints is in it, in the order it was printed.
+
+| Step | Statement |
+| --- | --- |
+| Given | `main.rb`, whose Macro prints `1`, runs a Macro of `print.rb` printing `2`, and prints `3` |
+| When | it runs |
+| Then | the output of `main.rb` holds `1`, `2` and `3` |
+
+## `SR-121` Cancelling the Macro it runs with it
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro running one that is still running after its edit left one Segment of two |
+| When | it is cancelled |
+| Then | neither goes on, the subtitle holds that one Segment, and no work file is left |
+
+## `SR-122` Asking the app to run another Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro of `print.rb` running `merge_runs` |
+| When | the app starts itself as `script macro` on it, and gets a response |
+| Then | its output is the line `request` alone, and the request file asks for `run` with the id `merge_runs` |
+
+## `SR-123` Naming the Scripts a Macro is registered in twice
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro refused as `ambiguous-macro`, `shorten` being registered by `a.rb` and `b.rb` |
+| When | the failure is shown |
+| Then | it names `shorten` and both Scripts |

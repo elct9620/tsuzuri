@@ -174,5 +174,14 @@ export function scriptFailureMessage(failure: ScriptFailure): string {
       return t("failures.scriptUnorderedTimes", { position: failure.number });
     case "unheld-language":
       return t("failures.scriptUnheldLanguage", { language: failure.language });
+    case "macro-not-found":
+      return t("failures.scriptMacroNotFound", { id: failure.id });
+    case "ambiguous-macro":
+      return t("failures.scriptAmbiguousMacro", {
+        id: failure.id,
+        scripts: failure.scripts.join(t("failures.listSeparator")),
+      });
+    case "circular-macro-run":
+      return t("failures.scriptCircularMacroRun", { id: failure.id });
   }
 }

@@ -377,7 +377,7 @@ A Ruby file in the `scripts` folder of the app's settings that registers Export 
 
 ### Script Output
 
-What a run of a Script prints with `p`, `print` or `puts`, kept in the Project's `.tsuzuri/logs/` in a file named after the Script, such as `interview.rb.log`. It may hold a subtitle's text, so it is kept apart from the log, which users attach to a report. Each run starts it over, a run that prints nothing leaves none, and a scan keeps none.
+What a run of a Script prints with `p`, `print` or `puts`, kept in the Project's `.tsuzuri/logs/` in a file named after the Script, such as `interview.rb.log`. It may hold a subtitle's text, so it is kept apart from the log, which users attach to a report. What a Macro prints while another runs it goes among what that one prints. Each run starts it over, a run that prints nothing leaves none, and a scan keeps none.
 
 ### Export Format
 
@@ -389,7 +389,7 @@ A way of writing out the Current Resource that a Script registers with an id, a 
 
 ### Macro
 
-A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a transcribe, diarize or translate step runs a transcription, a diarization or a translation as its Mode does. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
+A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a transcribe, diarize or translate step runs a transcription, a diarization or a translation as its Mode does, and a run step runs another Macro, of the same Script or of another, as part of the same Mode Run. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
 
 #### Rejected
 

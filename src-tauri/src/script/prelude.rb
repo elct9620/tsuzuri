@@ -74,6 +74,14 @@ module Tsuzuri
       (segments || (0...count).to_a).uniq.sort.select { |at| @snapshot.segments[at].texts.key?(language) }
     end
 
+    # Runs the Macro registered as `id`, by this Script or else by another on this machine, and goes
+    # on once it has ended, with the Snapshot as it left it. It starts with the Checked Segments
+    # there are.
+    def run(id)
+      __send_request({ kind: "run", id: id })
+      nil
+    end
+
     # Whether `error` is the refusal Tsuzuri last responded with.
     def __refusal?(error)
       error.equal?(@refusal)

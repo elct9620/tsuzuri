@@ -65,6 +65,7 @@ pub async fn run_macro(
         tsuzuri: &tsuzuri,
         script: &script,
         id: &id,
+        registry: app.state::<ScriptRegistry>().inner(),
         checked_segments,
         work: &work,
         output: &output,

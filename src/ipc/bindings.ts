@@ -748,7 +748,13 @@ export type ScriptFailure =
 /**  A returned Segment, counted from 1, starts before the one before it. */
 { kind: "unordered-times"; number: number } | 
 /**  A returned text in a Language the Resource has no subtitle in. */
-{ kind: "unheld-language"; language: Language };
+{ kind: "unheld-language"; language: Language } | 
+/**  A Macro asked to run that no Script registers. */
+{ kind: "macro-not-found"; id: string } | 
+/**  A Macro asked to run that the Script asking does not register and several others do. */
+{ kind: "ambiguous-macro"; id: string; scripts: string[] } | 
+/**  A Macro asked to run by one it is itself running, directly or through others. */
+{ kind: "circular-macro-run"; id: string };
 
 /**  A scan found the Scripts other than the scan before did, wherever it was asked from. */
 export type ScriptsChanged = null;

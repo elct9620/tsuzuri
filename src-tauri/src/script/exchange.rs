@@ -32,6 +32,8 @@ pub enum MacroRequest {
     Transcribe,
     /// Diarize the whole media file as the Diarize Mode does, over the Speakers there are.
     Diarize,
+    /// Run the Macro `id`, of the Script asking or of another, on the Resource as it is now.
+    Run { id: String },
     /// Fail the Macro with the refusal it was last given, which its Script did not rescue. It waits
     /// for no response.
     Fail,

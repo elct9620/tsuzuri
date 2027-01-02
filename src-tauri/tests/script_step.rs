@@ -169,6 +169,26 @@ fn asks_the_app_to_diarize() {
     );
 }
 
+// @behavior SR-122
+#[test]
+fn asks_the_app_to_run_another_macro() {
+    let dir = RunDir::new("script-step-run");
+    let script = dir.write(
+        "print.rb",
+        "Tsuzuri.macro(:print) { |context| p context.run(:merge_runs) }",
+    );
+
+    let output = run_macro(&dir, &script, GREETING);
+
+    assert_eq!(
+        (streams(&output), dir.read("request.json")),
+        (
+            (Some(0), "request\n".to_string(), String::new()),
+            r#"{"kind":"run","id":"merge_runs"}"#.to_string()
+        )
+    );
+}
+
 // @behavior SR-076
 #[test]
 fn keeps_what_an_export_format_prints_out_of_its_text() {

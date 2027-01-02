@@ -628,6 +628,12 @@ const en = {
       "Segment {{position}} the script returned starts before the one before it; nothing was written",
     scriptUnheldLanguage:
       "The script returned text in {{language}}, which this resource has no subtitle in; nothing was written",
+    scriptMacroNotFound: "No script registers the macro {{id}}",
+    scriptAmbiguousMacro:
+      "More than one script registers the macro {{id}}: {{scripts}}",
+    scriptCircularMacroRun:
+      "The macro {{id}} is waiting for this macro to end, so it cannot run again",
+    listSeparator: ", ",
     modeRunning:
       "A task running on this Resource is writing this subtitle; try again once it ends",
     cancelled: "The task was cancelled",

@@ -82,25 +82,32 @@ module Tsuzuri
       nil
     end
 
+    # Saves the Resource as it is now in the Export Format registered as `id`, by this Script or
+    # else by another on this machine, where the user picks in the save dialog, which opens as the
+    # Export menu opens it. Answers whether it was saved, false when the user cancelled the dialog.
+    def export(id, speakers: true, blank_lines: true)
+      __send_request({ kind: "export", id: id, has_speakers: speakers, has_blank_lines: blank_lines })
+    end
+
     # Whether `error` is the refusal Tsuzuri last responded with.
     def __refusal?(error)
       error.equal?(@refusal)
     end
 
-    # Leaves the Macro until Tsuzuri has carried out `request`, answering the Speaker Turns when it
-    # asked for those. It raises why when Tsuzuri refuses, or when it could not read the request and
-    # so responds with no Snapshot. From a Fiber the Script made,
-    # leaving would only go back to the Script.
+    # Leaves the Macro until Tsuzuri has carried out `request`, answering what it gives back beside
+    # the Snapshot, if anything. It raises why when Tsuzuri refuses, or when it could not read the
+    # request and so responds with no Snapshot. From a Fiber the Script made, leaving would only go back
+    # to the Script.
     def __send_request(request)
       raise Error, "call context from the Macro's own block, not from a Fiber" unless Fiber.current == @fiber
 
-      snapshot, reason, speaker_turns = Fiber.yield(Tsuzuri.__json(request))
+      snapshot, reason, result = Fiber.yield(Tsuzuri.__json(request))
       raise Error, reason unless snapshot
 
       @snapshot = snapshot
       raise @refusal = Error.new(reason) if reason
 
-      speaker_turns
+      result
     end
   end
 
@@ -152,10 +159,10 @@ module Tsuzuri
     end
 
     # Goes on with the Macro as `__start_macro` does, handing the call it left the Snapshot as it is
-    # now, why Tsuzuri refused, or nil when it did not, and the Speaker Turns a diarization heard; no
+    # now, why Tsuzuri refused, or nil when it did not, and what the call answers, when anything; no
     # Snapshot when it could not read what the call asked for.
-    def __resume_macro(snapshot, reason, speaker_turns = nil)
-      @macro.resume(snapshot, reason, speaker_turns)
+    def __resume_macro(snapshot, reason, result = nil)
+      @macro.resume(snapshot, reason, result)
     end
 
     def __block(id, kind)

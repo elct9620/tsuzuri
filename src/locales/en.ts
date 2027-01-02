@@ -633,6 +633,9 @@ const en = {
       "More than one script registers the macro {{id}}: {{scripts}}",
     scriptCircularMacroRun:
       "The macro {{id}} is waiting for this macro to end, so it cannot run again",
+    scriptExportFormatNotFound: "No script registers the export format {{id}}",
+    scriptAmbiguousExportFormat:
+      "More than one script registers the export format {{id}}: {{scripts}}",
     listSeparator: ", ",
     modeRunning:
       "A task running on this Resource is writing this subtitle; try again once it ends",

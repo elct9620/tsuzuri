@@ -34,9 +34,19 @@ pub enum MacroRequest {
     Diarize,
     /// Run the Macro `id`, of the Script asking or of another, on the Resource as it is now.
     Run { id: String },
+    /// Save the Resource as it is now in an Export Format where the user picks.
+    Export(ExportParams),
     /// Fail the Macro with the refusal it was last given, which its Script did not rescue. It waits
     /// for no response.
     Fail,
+}
+
+/// Which Export Format a Macro saves in, of its own Script or of another, with the export options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportParams {
+    pub id: String,
+    pub has_speakers: bool,
+    pub has_blank_lines: bool,
 }
 
 /// What the app responds with once it has carried out what a Macro asked for, or refused to.
@@ -48,6 +58,9 @@ pub struct MacroResponse {
     pub refusal: Option<String>,
     /// What a diarization heard, none for anything else asked for.
     pub speaker_turns: Option<Vec<SpeakerTurn>>,
+    /// Whether an export was saved rather than cancelled by the user, none for anything else asked
+    /// for.
+    pub is_saved: Option<bool>,
 }
 
 /// The files of one Macro's run, in its work directory.

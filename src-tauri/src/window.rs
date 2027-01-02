@@ -14,7 +14,7 @@ use crate::failure::Failure;
 use crate::json_settings;
 
 /// The label of the main window, as `tauri.conf.json` names it.
-const MAIN_WINDOW: &str = "main";
+pub const MAIN_WINDOW: &str = "main";
 
 /// The label of the window the main window's page opens for the Preview's video.
 pub const VIDEO_WINDOW: &str = "video";

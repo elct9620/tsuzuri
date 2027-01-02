@@ -613,6 +613,9 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
     scriptAmbiguousMacro:
       "{{scripts}} 都註冊了巨集 {{id}}，無法決定要執行哪一個",
     scriptCircularMacroRun: "巨集 {{id}} 還在等這個巨集結束，不能再執行一次",
+    scriptExportFormatNotFound: "沒有腳本註冊匯出格式 {{id}}",
+    scriptAmbiguousExportFormat:
+      "{{scripts}} 都註冊了匯出格式 {{id}}，無法決定要用哪一個",
     listSeparator: "、",
     modeRunning: "這個資源的任務正在寫入這份字幕，請等任務結束再改",
     cancelled: "任務已取消",

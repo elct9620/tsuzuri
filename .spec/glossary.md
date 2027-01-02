@@ -385,11 +385,11 @@ A way of writing out the Current Resource that a Script registers with an id, a 
 
 #### Rejected
 
-- `Hook` - a hook is something Tsuzuri calls on its own; an Export Format runs only when the user picks it.
+- `Hook` - a hook is something Tsuzuri calls on its own; an Export Format runs only when the user, or a Macro they run, picks it.
 
 ### Macro
 
-A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a transcribe, diarize or translate step runs a transcription, a diarization or a translation as its Mode does, and a run step runs another Macro, of the same Script or of another, as part of the same Mode Run. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
+A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a transcribe, diarize or translate step runs a transcription, a diarization or a translation as its Mode does, a run step runs another Macro, of the same Script or of another, as part of the same Mode Run, and an export step saves the Resource in an Export Format where the user picks. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
 
 #### Rejected
 

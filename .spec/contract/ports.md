@@ -1,10 +1,11 @@
 # Ports
 
-The two ways a use case reaches outside Rust's own logic, and the Mode Run that owns them for one Mode, so transcription and translation run the same under Tauri and under tests without knowing either.
+The three ways a use case reaches outside Rust's own logic, and the Mode Run that owns them for one Mode, so transcription and translation run the same under Tauri and under tests without knowing either.
 
 ## Includes
 
 - `src-tauri/src/progress.rs`
+- `src-tauri/src/save_dialog.rs`
 - `src-tauri/src/steps.rs`
 - `src-tauri/src/timing.rs`
 
@@ -125,6 +126,32 @@ Stop every Component these Steps started that is still running, and none started
 ```rust
 pub trait Steps {
     fn stop_started(&self);
+}
+```
+
+## `SaveDialog`
+
+Where a use case asks the user to save a file, for one that only finds out while it runs, as a Macro does. An export from the menu asks in the webview before it starts.
+
+| Attribute | Value |
+| --- | --- |
+| internal | yes |
+
+```rust
+pub trait SaveDialog {}
+```
+
+## `SaveDialog::prompt_for_new_path`
+
+Open the system's save dialog on `suggested_path`, for a file of the kind named `label` ending in `extension`, and answer the path the user picks, or none once they cancel. What they do is left unread when the answer is no longer waited for, as the dialog outlives a cancelled Mode Run.
+
+| Attribute | Value |
+| --- | --- |
+| internal | yes |
+
+```rust
+pub trait SaveDialog {
+    fn prompt_for_new_path(&self, suggested_path: &Path, label: &str, extension: &str) -> oneshot::Receiver<Option<PathBuf>>;
 }
 ```
 

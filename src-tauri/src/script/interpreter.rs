@@ -109,10 +109,7 @@ impl ScriptInterpreter {
                 .refusal
                 .as_deref()
                 .map_or("nil".to_string(), ruby_string),
-            response
-                .speaker_turns
-                .as_deref()
-                .map_or("nil".to_string(), ruby_speaker_turns)
+            ruby_result(response)
         ))
     }
 
@@ -230,6 +227,15 @@ fn ruby_snapshot(snapshot: &Snapshot) -> String {
         languages.join(", "),
         snapshot.checked_segments
     )
+}
+
+/// What the call `response` responds to gives the Script, `nil` when that is the Snapshot alone.
+fn ruby_result(response: &MacroResponse) -> String {
+    match (&response.speaker_turns, response.is_saved) {
+        (Some(turns), _) => ruby_speaker_turns(turns),
+        (None, Some(is_saved)) => is_saved.to_string(),
+        (None, None) => "nil".to_string(),
+    }
 }
 
 /// Each of `turns` with the name its Speaker is given in a subtitle, so a Script tells by it which
@@ -374,6 +380,7 @@ mod tests {
             snapshot: snapshot(segments),
             refusal: None,
             speaker_turns: None,
+            is_saved: None,
         }
     }
 
@@ -457,6 +464,7 @@ mod tests {
             snapshot: snapshot(vec![]),
             refusal: Some("unordered-times (number: 2)".to_string()),
             speaker_turns: None,
+            is_saved: None,
         })
     }
 
@@ -579,6 +587,7 @@ mod tests {
             snapshot: translated_snapshot(&["J1"]),
             refusal: None,
             speaker_turns: None,
+            is_saved: None,
         });
 
         assert_eq!(

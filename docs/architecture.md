@@ -22,7 +22,7 @@
                  │ calls use cases
  ┌───────────────▼────────────────────────┐      ┌──────────────────────────────┐
  │ Application: use cases, CurrentProject,│◄─────┤ Adapter: project/files,      │
- │ Ports (Progress, Steps)                │ impl │ processes, conversion,       │
+ │ Ports (Progress, Steps, SaveDialog)    │ impl │ processes, conversion,       │
  └───────────────┬────────────────────────┘ Port │ whisper, llama, diarization/ │
                  ▼                               │ {sortformer,streaming,       │
  ┌────────────────────────────────────────┐      │ features}, toolchain/,       │
@@ -217,6 +217,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | 轉錄與辨識自管暫存工作目錄 | 只放中間檔，不屬於專案 |
 | `project/glossary.rs` 同時是規則與 csv 讀寫 | 詞彙表的格式就是它的規則 |
 | `progress.rs` 與 `Progress` 放在同一檔的 `AppHandle` 實作 | 只發兩個事件，放一起最清楚 |
+| `save_dialog.rs` 與 `SaveDialog` 放在同一檔的 `AppHandle` 實作 | 只有一個方法 |
 | `failure.rs` 把 `tauri::Error` 轉成 `Failure` | 統一轉換指令的錯誤 |
 | 轉錄與辨識指令請常駐 llama-server 釋放模型 | 一次只載入一個模型（`docs/design.md` 6.4） |
 | `system_opener` 直接執行系統程式 | 開啟目錄、網頁與文字檔，不是元件 |
@@ -315,6 +316,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `toolchain/` | `model_licenses` | 應用 | 下載前要同意的條款 |
 | `toolchain/` | `settings` | 轉接 | 元件設定檔 |
 | — | `progress` | 應用 | 回報進度的 Port |
+| — | `save_dialog` | 應用 | 詢問存檔位置的 Port |
 | — | `script` | 應用 | 掃描、巨集與匯出格式的用例 |
 | `script/` | `snapshot` | 領域 | 快照與段落的轉換 |
 | `script/` | `registry` | 領域 | 註冊的項目、API 版本 |
@@ -338,8 +340,9 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 |---|---|---|---|
 | `Progress` | 回報 Phase、百分比、專案已變更 | `AppHandle` 發出事件；`AppPorts` 轉交 | mock app 監聽事件 |
 | `Steps` | 啟動元件、逐行讀寫、停止 | `AppPorts` 經由 `Processes` 與 shell plugin | 以 shell 腳本假裝元件 |
+| `SaveDialog` | 巨集詢問存檔位置 | `AppHandle` 經由 dialog plugin | `FakeSaveDialog` 直接回答 |
 
-介面以 `.spec/contract/ports.md` 為準。Port 只有這兩個，讓用例不依賴 Tauri；其餘協作直接呼叫函式，例外列在 3.1。任務另有 `Mode` trait 統一形狀，見 3.11。`AppPorts` 記下它啟動的 PID，取消時只停這些。
+介面以 `.spec/contract/ports.md` 為準。Port 只有這三個，讓用例不依賴 Tauri；其餘協作直接呼叫函式，例外列在 3.1。任務另有 `Mode` trait 統一形狀，見 3.11。`AppPorts` 記下它啟動的 PID，取消時只停這些。
 
 ### 3.5 生命週期
 

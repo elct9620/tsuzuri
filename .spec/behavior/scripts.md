@@ -1119,3 +1119,67 @@ The Notification opens one file, so all that a run prints is in it, in the order
 | Given | a Macro refused as `ambiguous-macro`, `shorten` being registered by `a.rb` and `b.rb` |
 | When | the failure is shown |
 | Then | it names `shorten` and both Scripts |
+
+## `SR-124` Saving in an Export Format from a Macro
+
+Only the user says where a file goes, so the save dialog opens once the Macro reaches the export, as it opens from the Export menu. The export options are on unless the Script turns them off, as in the menu.
+
+| Step | Statement |
+| --- | --- |
+| Given | `list.rb` registering the Export Format `list` labelled `List` and saved as `lst`, and a Macro of `main.rb` keeping the first Segment of two and then exporting `list` without Speakers |
+| When | it runs on `ep01`, and the user picks a path |
+| Then | the dialog opened at `ep01.lst` in the Project for `List`, the file picked holds the one Segment written without Speakers and with blank lines, the call answers `true`, and what the Export Format printed is in the output of `main.rb` |
+
+## `SR-125` Going on once the user cancels the save dialog
+
+The steps before the export are done and worth keeping, so what to do without the file is the Script's to say.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro exporting and then returning no Segment from an edit |
+| When | the user cancels the save dialog |
+| Then | the call answers `false`, and the edit is written |
+
+## `SR-126` Raising in the Script why an export failed
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro exporting in an Export Format that raises `boom`, then in one no Script registers, then, once it has removed every Segment, in one that works |
+| When | it runs |
+| Then | the calls raise `Tsuzuri::Error` reading `main.rb:6: boom`, `export-format-not-found (id: main)` and `no-subtitle`, the save dialog opened for the first alone, and nothing is saved |
+
+## `SR-127` Exporting the Resource a Macro started on once another is selected
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro on `ep01` translating and then exporting |
+| When | `ep02` is selected while it translates |
+| Then | the save dialog opens at the name of `ep01`, and the file holds its Segments |
+
+## `SR-128` Cancelling a Macro while the save dialog is open
+
+The dialog is the system's and may stay on screen, so what the user picks in it afterwards changes nothing.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro waiting for the user to pick where to save |
+| When | it is cancelled, and a path is picked then |
+| Then | the Macro ends at once, and nothing is saved |
+
+## `SR-129` Asking the app to export
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro of `print.rb` exporting in `tsv` without blank lines |
+| When | the app starts itself as `script macro` on it, and gets a response |
+| Then | its output is the line `request` alone, and the request file asks for `export` with the id `tsv`, with Speakers and without blank lines |
+
+## `SR-130` Naming the Speakers of an export as the translation shown does
+
+An Export Format may write a translation, whose Speakers the Translation Glossary names otherwise.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro on `ep01`, shown with its `en` translation, and a glossary calling `阿福` `Fu` in `en` |
+| When | `ep02`, which has no translation, is selected, and the Macro exports |
+| Then | the Export Format is told that `阿福` is called `Fu` |

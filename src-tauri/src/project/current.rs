@@ -606,6 +606,31 @@ impl CurrentProject {
         project.start_translation(&macro_target.name, target, indexes)
     }
 
+    /// What an export the Macro running on `macro_target` asks for starts from: what the Export
+    /// Format is handed of the Resource the Macro started on, whichever is current now, and where it
+    /// is saved in a file ending in `extension` unless the user picks elsewhere. Refused without a
+    /// Segment, as the Export menu is turned off then.
+    pub fn macro_export_source(
+        &self,
+        macro_target: &MacroTarget,
+        has_speakers: bool,
+        has_blank_lines: bool,
+        extension: &str,
+    ) -> Result<(ExportInput, PathBuf), Failure> {
+        let held_project = self.lock();
+        let project = held_project
+            .project
+            .as_ref()
+            .filter(|project| project.directory == macro_target.directory)
+            .ok_or(Failure::NoResource)?;
+        let name = &macro_target.name;
+        let input = project.export_input(name, has_speakers, has_blank_lines)?;
+        if input.snapshot.segments.is_empty() {
+            return Err(Failure::NoSubtitle);
+        }
+        Ok((input, project.export_format_path(name, extension)))
+    }
+
     /// Holds the Current Resource for a diarization to write, answering its media file and the
     /// original subtitle it gives Speakers to, refused without either, in one hold of the lock.
     pub fn hold_for_diarization(&self) -> Result<(DiarizationTarget, ResourceHold<'_>), Failure> {
@@ -1098,11 +1123,15 @@ impl CurrentProject {
         has_speakers: bool,
         has_blank_lines: bool,
     ) -> Result<ExportInput, Failure> {
-        self.read_project(|project| project.export_input(has_speakers, has_blank_lines))
+        self.read_project(|project| {
+            project.export_input(&project.current()?.name, has_speakers, has_blank_lines)
+        })
     }
 
     pub fn export_format_path(&self, extension: &str) -> Result<PathBuf, Failure> {
-        self.read_project(|project| project.export_format_path(extension))
+        self.read_project(|project| {
+            Ok(project.export_format_path(&project.current()?.name, extension))
+        })
     }
 
     pub fn export_path(

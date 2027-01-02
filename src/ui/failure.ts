@@ -183,5 +183,12 @@ export function scriptFailureMessage(failure: ScriptFailure): string {
       });
     case "circular-macro-run":
       return t("failures.scriptCircularMacroRun", { id: failure.id });
+    case "export-format-not-found":
+      return t("failures.scriptExportFormatNotFound", { id: failure.id });
+    case "ambiguous-export-format":
+      return t("failures.scriptAmbiguousExportFormat", {
+        id: failure.id,
+        scripts: failure.scripts.join(t("failures.listSeparator")),
+      });
   }
 }

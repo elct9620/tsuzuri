@@ -72,6 +72,7 @@ pub async fn run_macro(
         transcription: &transcription_tools(&app, &resident)?,
         diarization: &diarization_tools(&app, &resident)?,
         translation: &translation_tools(&app, &resident)?,
+        save_dialog: &app,
     };
     run_mode(&mode, &run, current.inner(), phases).await
 }

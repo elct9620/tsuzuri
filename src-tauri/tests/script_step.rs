@@ -189,6 +189,27 @@ fn asks_the_app_to_run_another_macro() {
     );
 }
 
+// @behavior SR-129
+#[test]
+fn asks_the_app_to_export() {
+    let dir = RunDir::new("script-step-export");
+    let script = dir.write(
+        "print.rb",
+        "Tsuzuri.macro(:print) { |context| context.export(:tsv, blank_lines: false) }",
+    );
+
+    let output = run_macro(&dir, &script, GREETING);
+
+    assert_eq!(
+        (streams(&output), dir.read("request.json")),
+        (
+            (Some(0), "request\n".to_string(), String::new()),
+            r#"{"kind":"export","id":"tsv","has_speakers":true,"has_blank_lines":false}"#
+                .to_string()
+        )
+    );
+}
+
 // @behavior SR-076
 #[test]
 fn keeps_what_an_export_format_prints_out_of_its_text() {

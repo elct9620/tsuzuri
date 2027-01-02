@@ -32,6 +32,11 @@ impl Registration {
     pub fn is_macro(&self, id: &str) -> bool {
         matches!(self, Registration::Macro { id: registered_id, .. } if registered_id == id)
     }
+
+    /// Whether it is the Export Format registered as `id`.
+    pub fn is_export_format(&self, id: &str) -> bool {
+        matches!(self, Registration::ExportFormat { id: registered_id, .. } if registered_id == id)
+    }
 }
 
 /// Why a Script does not load or run.
@@ -58,6 +63,11 @@ pub enum ScriptFailure {
     AmbiguousMacro { id: String, scripts: Vec<String> },
     /// A Macro asked to run by one it is itself running, directly or through others.
     CircularMacroRun { id: String },
+    /// An Export Format asked to save in that no Script registers.
+    ExportFormatNotFound { id: String },
+    /// An Export Format asked to save in that the Script asking does not register and several
+    /// others do.
+    AmbiguousExportFormat { id: String, scripts: Vec<String> },
 }
 
 const API_DECLARATION: &str = "tsuzuri-api:";

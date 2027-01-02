@@ -61,10 +61,7 @@ impl Project {
     /// translation when it has one, else its first translation.
     pub fn select(&mut self, name: &str) -> Result<(), Failure> {
         let resource = self.resource(name)?;
-        let translation = self
-            .translation_language
-            .filter(|language| resource.translation_path(*language).is_some())
-            .or(resource.translations.first().map(|(language, _)| *language));
+        let translation = self.default_translation(resource);
         let transcript = resource.transcript(translation, &self.speaker_names(translation))?;
         self.current = Some(CurrentResource {
             name: name.to_string(),
@@ -84,6 +81,14 @@ impl Project {
         resource.carry_translations(&mut current.transcript.segments, language, &speaker_names)?;
         current.translation = language;
         self.remember_subtitles()
+    }
+
+    /// The translation shown as `resource` is selected: the one last shown, or its first when it has
+    /// none in that Language.
+    fn default_translation(&self, resource: &Resource) -> Option<Language> {
+        self.translation_language
+            .filter(|language| resource.translation_path(*language).is_some())
+            .or(resource.translations.first().map(|(language, _)| *language))
     }
 
     /// Whether the named Resource is the Current Resource.
@@ -740,15 +745,21 @@ impl Project {
         ))
     }
 
-    /// What an Export Format is handed: the Snapshot of the Current Resource, and the export
-    /// options with what each Speaker is called in the translation shown.
+    /// What an Export Format is handed: the Snapshot of the named Resource, and the export options
+    /// with what each Speaker is called in the translation shown, or the one selecting the Resource
+    /// would show when it is not current.
     pub(super) fn export_input(
         &self,
+        name: &str,
         has_speakers: bool,
         has_blank_lines: bool,
     ) -> Result<ExportInput, Failure> {
-        let snapshot = self.script_snapshot(&self.current()?.name, vec![])?;
-        let speaker_names = self.speaker_names(self.current()?.translation);
+        let snapshot = self.script_snapshot(name, vec![])?;
+        let translation = match &self.current {
+            Some(current) if current.name == name => current.translation,
+            _ => self.default_translation(self.resource(name)?),
+        };
+        let speaker_names = self.speaker_names(translation);
         Ok(ExportInput {
             snapshot,
             options: ExportOptions {
@@ -759,10 +770,9 @@ impl Project {
         })
     }
 
-    /// In the directory, named after the Current Resource, ending in `extension`.
-    pub(super) fn export_format_path(&self, extension: &str) -> Result<PathBuf, Failure> {
-        let name = &self.current()?.name;
-        Ok(self.directory.join(format!("{name}.{extension}")))
+    /// In the directory, named after the Resource `name`, ending in `extension`.
+    pub(super) fn export_format_path(&self, name: &str, extension: &str) -> PathBuf {
+        self.directory.join(format!("{name}.{extension}"))
     }
 
     /// Writes `segments`, which a Script returned, over the Current Resource's original and each

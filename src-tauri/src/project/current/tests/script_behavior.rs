@@ -286,3 +286,29 @@ fn keeps_each_subtitle_once_before_a_macro_first_changes_it() {
         (2, edited_subtitles.to_vec())
     );
 }
+
+// @behavior SR-130
+#[test]
+fn names_the_speakers_of_an_export_as_the_translation_shown_does() {
+    let dir = directory_of(
+        "sr-export-speakers",
+        &[
+            ("ep01.srt", &srt_of(&[(0, 1_000, "阿福: 你好")])),
+            ("ep01.en.srt", &srt_of(&[(0, 1_000, "Fu: Hello")])),
+            ("ep02.srt", &srt_of(&[(0, 1_000, "世界")])),
+            ("glossary.csv", "zh-TW,en,type\n阿福,Fu,speaker\n"),
+        ],
+    );
+    let current = project_in(&dir);
+    let (target, _hold) = current.hold_for_macro(vec![]).unwrap();
+
+    current.select("ep02").unwrap();
+    let (input, _path) = current
+        .macro_export_source(&target, true, true, "txt")
+        .unwrap();
+
+    assert_eq!(
+        input.options.speaker_names,
+        BTreeMap::from([("阿福".to_string(), "Fu".to_string())])
+    );
+}

@@ -18,11 +18,12 @@ use crate::failure::Failure;
 use crate::language::Language;
 use crate::progress::{enter, Progress};
 use crate::project::{CurrentProject, MacroTarget, ResourceHold};
+use crate::save_dialog::SaveDialog;
 use crate::steps::{run_step, Mode, ModeRun, RunningStep, Steps, WorkDir, SCRIPT_STEP};
 use crate::timing::{Phase, Phases};
 use crate::transcription::{TranscribeMode, TranscriptionTools};
 use crate::translation::{TranslationOptions, TranslationPlan, TranslationScope, TranslationTools};
-use exchange::{MacroExchange, MacroRequest, MacroResponse, RESPONSE_LINE};
+use exchange::{ExportParams, MacroExchange, MacroRequest, MacroResponse, RESPONSE_LINE};
 use registry::{ApiVersion, Registration, ScriptFailure};
 use snapshot::{ExportInput, Snapshot};
 use subcommand::SCRIPT_ARGUMENT;
@@ -306,6 +307,7 @@ pub struct MacroMode<'a> {
     pub transcription: &'a TranscriptionTools<'a>,
     pub diarization: &'a DiarizationTools<'a>,
     pub translation: &'a TranslationTools<'a>,
+    pub save_dialog: &'a dyn SaveDialog,
 }
 
 impl MacroMode<'_> {
@@ -371,6 +373,70 @@ impl MacroMode<'_> {
         project.macro_snapshot(target, checked_segments.to_vec())
     }
 
+    /// Saves the Resource of `target` as `caller` asks, where the user picks once asked, answering
+    /// whether they did rather than cancel. Nothing is made of it before, as from the Export menu.
+    async fn export<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &MacroTarget,
+        caller: &RunningMacro<'_>,
+        params: &ExportParams,
+    ) -> Result<bool, Failure> {
+        let (script, label, extension) = self.export_format(caller.script, &params.id)?;
+        let (input, suggested_path) = project.macro_export_source(
+            target,
+            params.has_speakers,
+            params.has_blank_lines,
+            &extension,
+        )?;
+        let answer = self
+            .save_dialog
+            .prompt_for_new_path(&suggested_path, &label, &extension);
+        let Some(path) = answer.await.map_err(|_| Failure::Internal {
+            detail: "the save dialog ended without an answer".to_string(),
+        })?
+        else {
+            return Ok(false);
+        };
+        let text = make_export_text(
+            run.ports(),
+            self.tsuzuri,
+            &script,
+            &params.id,
+            &input,
+            &caller.work.join("export"),
+            self.output,
+        )
+        .await?;
+        std::fs::write(&path, text)?;
+        Ok(true)
+    }
+
+    /// The Script whose Export Format `caller` means by `id`, with its label and extension.
+    fn export_format(
+        &self,
+        caller: &Path,
+        id: &str,
+    ) -> Result<(PathBuf, String, String), ScriptFailure> {
+        let found = self
+            .registry
+            .resolve_registration(caller, |registration| registration.is_export_format(id));
+        let id = id.to_string();
+        match found {
+            Ok((
+                script,
+                Registration::ExportFormat {
+                    label, extension, ..
+                },
+            )) => Ok((script, label, extension)),
+            Err(scripts) if !scripts.is_empty() => {
+                Err(ScriptFailure::AmbiguousExportFormat { id, scripts })
+            }
+            _ => Err(ScriptFailure::ExportFormatNotFound { id }),
+        }
+    }
+
     /// Runs `running_macro` in a Step of its own on `snapshot`, leaving there what it and what it
     /// asked for wrote, however it ends. A Macro it asks to run is run the same way while it waits,
     /// under the one hold the Mode has, so each writes as the one the user started does.
@@ -401,6 +467,7 @@ impl MacroMode<'_> {
                 .is_some()
             {
                 let mut speaker_turns = None;
+                let mut is_saved = None;
                 let outcome = match exchange.request()? {
                     MacroRequest::Edit { segments } => project.write_macro_edit(target, &segments),
                     MacroRequest::Transcribe => {
@@ -439,6 +506,13 @@ impl MacroMode<'_> {
                         }
                         Err(failure) => Err(failure.into()),
                     },
+                    MacroRequest::Export(params) => self
+                        .export(run, project, target, running_macro, &params)
+                        .await
+                        .map(|was_saved| {
+                            is_saved = Some(was_saved);
+                            snapshot.clone()
+                        }),
                     MacroRequest::Fail => {
                         return Err(last_refusal.unwrap_or_else(|| Failure::Internal {
                             detail: "a Macro failed with a refusal it was never given".to_string(),
@@ -465,6 +539,7 @@ impl MacroMode<'_> {
                     snapshot: snapshot.clone(),
                     refusal,
                     speaker_turns,
+                    is_saved,
                 })?;
                 step.write_line(RESPONSE_LINE)?;
             }
@@ -639,6 +714,7 @@ mod tests {
     use std::sync::{Arc, LazyLock};
 
     use tokio::sync::mpsc::{channel, Receiver, Sender};
+    use tokio::sync::oneshot;
 
     use super::*;
     use crate::model_source::ModelSource;
@@ -1080,6 +1156,7 @@ mod tests {
             transcription: &no_transcription_tools(),
             diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
+            save_dialog: &FakeSaveDialog::default(),
         };
 
         crate::steps::run_mode(
@@ -1125,6 +1202,7 @@ mod tests {
             transcription: &no_transcription_tools(),
             diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
+            save_dialog: &FakeSaveDialog::default(),
         };
         crate::steps::run_mode(
             &mode,
@@ -1323,6 +1401,7 @@ mod tests {
             transcription: &no_transcription_tools(),
             diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
+            save_dialog: &FakeSaveDialog::default(),
         };
         let cancel_once_written = async {
             while texts_in(&dir).len() > 1 {
@@ -1354,6 +1433,38 @@ mod tests {
     const TWO_CUES_IN_JAPANESE: &str = "1\n00:00:00,000 --> 00:00:01,000\nJA1\n\n\
         2\n00:00:01,000 --> 00:00:02,000\nJA2\n";
 
+    /// A save dialog the user has answered as `answer` says, or left open.
+    #[derive(Default)]
+    struct FakeSaveDialog {
+        /// The path picked, or none as the dialog is cancelled.
+        answer: Option<Option<PathBuf>>,
+        /// What each opened on: the path, label and extension.
+        opened: Mutex<Vec<(PathBuf, String, String)>>,
+        /// Those nobody has answered.
+        waiting: Mutex<Vec<oneshot::Sender<Option<PathBuf>>>>,
+    }
+
+    impl SaveDialog for FakeSaveDialog {
+        fn prompt_for_new_path(
+            &self,
+            suggested_path: &Path,
+            label: &str,
+            extension: &str,
+        ) -> oneshot::Receiver<Option<PathBuf>> {
+            let (answer, receiver) = oneshot::channel();
+            match &self.answer {
+                Some(path) => answer.send(path.clone()).unwrap(),
+                None => self.waiting.lock().unwrap().push(answer),
+            }
+            self.opened.lock().unwrap().push((
+                suggested_path.to_path_buf(),
+                label.to_string(),
+                extension.to_string(),
+            ));
+            receiver
+        }
+    }
+
     /// A Project a Macro runs tasks on, with a llama-server answering through its replies and the
     /// other Components doing as `components` says; unless it is given other files, one of `ep01`,
     /// two Segments of one Speaker already translated into Japanese, and `ep02`.
@@ -1366,6 +1477,7 @@ mod tests {
         resident: ResidentLlama,
         lock: ModeLock,
         registry: ScriptRegistry,
+        save_dialog: FakeSaveDialog,
     }
 
     impl TaskMacro {
@@ -1393,6 +1505,7 @@ mod tests {
                 dir,
                 lock: ModeLock::default(),
                 registry: ScriptRegistry::default(),
+                save_dialog: FakeSaveDialog::default(),
             }
         }
 
@@ -1507,6 +1620,7 @@ mod tests {
                 transcription: &transcription,
                 diarization: &diarization,
                 translation: &translation,
+                save_dialog: &self.save_dialog,
             };
             let steps = InProcessSteps {
                 components: self.components.clone(),
@@ -1572,6 +1686,16 @@ mod tests {
                 .into_iter()
                 .map(|(_, _, speaker, _)| speaker.unwrap_or_default())
                 .collect()
+        }
+
+        /// The path the user picks in the save dialog.
+        fn picked_path(&self) -> PathBuf {
+            self.dir.path().join("picked.lst")
+        }
+
+        /// What was saved there, none when nothing was.
+        fn picked_text(&self) -> Option<String> {
+            std::fs::read_to_string(self.picked_path()).ok()
         }
 
         /// What the last run printed.
@@ -2190,6 +2314,131 @@ mod tests {
         assert!(!fixture.dir.path().join("work").exists());
     }
 
+    /// A Script whose Export Format `list` writes its options, then each Segment's text in every
+    /// Language.
+    const LIST: &str =
+        "Tsuzuri.format(:list, label: 'List', extension: 'lst') do |snapshot, options|
+          p snapshot.segments.size
+          lines = snapshot.segments.map { |segment| segment.texts.values.join('/') }
+          [options[:speakers], options[:blank_lines], *lines].join(' ')
+        end";
+
+    /// As `TaskMacro::with_scripts` makes of `main` and `LIST`, the user picking `picked.lst`.
+    async fn exporting(name: &str, main: &str) -> TaskMacro {
+        let scripts = [("main.rb", main), ("list.rb", LIST)];
+        let mut fixture = TaskMacro::with_scripts(name, &scripts).await;
+        fixture.save_dialog.answer = Some(Some(fixture.picked_path()));
+        fixture
+    }
+
+    // @behavior SR-124
+    #[tokio::test]
+    async fn saves_in_an_export_format_where_the_user_picks() {
+        let main = "Tsuzuri.macro(:main) do |c|
+              c.edit { |s| s.segments.take(1) }
+              p c.export(:list, speakers: false)
+            end";
+        let fixture = exporting("sr-export", main).await;
+
+        fixture.run_main().await.unwrap();
+
+        let suggested_path = fixture.dir.path().join("ep01.lst");
+        assert_eq!(
+            *fixture.save_dialog.opened.lock().unwrap(),
+            [(suggested_path, "List".to_string(), "lst".to_string())]
+        );
+        assert_eq!(fixture.picked_text().unwrap(), "false true 你好/JA1");
+        assert_eq!(fixture.output(), "1\ntrue\n");
+    }
+
+    // @behavior SR-125
+    #[tokio::test]
+    async fn goes_on_once_the_user_cancels_the_save_dialog() {
+        let main = "Tsuzuri.macro(:main) { |c| p c.export(:list); c.edit { |s| [] } }";
+        let mut fixture = exporting("sr-export-cancelled", main).await;
+        fixture.save_dialog.answer = Some(None);
+
+        fixture.run_main().await.unwrap();
+
+        assert_eq!(fixture.output(), "false\n");
+        assert!(fixture.texts("ep01.srt").is_empty());
+    }
+
+    // @behavior SR-126
+    #[tokio::test]
+    async fn raises_why_an_export_failed() {
+        let main = "def refusal(c, id)
+              c.export(id)
+            rescue Tsuzuri::Error => error
+              error.message
+            end
+            Tsuzuri.format(:broken) { raise 'boom' }
+            Tsuzuri.macro(:main) do |c|
+              p refusal(c, :broken), refusal(c, :main)
+              c.edit { |s| [] }
+              p refusal(c, :list)
+            end";
+        let fixture = exporting("sr-export-fails", main).await;
+
+        fixture.run_main().await.unwrap();
+
+        assert_eq!(
+            fixture.output(),
+            "\"main.rb:6: boom\"\n\"export-format-not-found (id: main)\"\n\"no-subtitle\"\n"
+        );
+        assert_eq!(fixture.save_dialog.opened.lock().unwrap().len(), 1);
+        assert_eq!(fixture.picked_text(), None);
+    }
+
+    // @behavior SR-127
+    #[tokio::test]
+    async fn exports_the_resource_a_macro_started_on_once_another_is_selected() {
+        let main = "Tsuzuri.macro(:main) { |c| c.translate(to: 'ja'); c.export(:list) }";
+        let mut fixture = exporting("sr-export-switch", main).await;
+        fixture.llama = FakeLlama::serve(slow_replies());
+        fixture.resident = ResidentLlama::with_port(fixture.llama.port());
+
+        fixture
+            .run_script_beside(&fixture.script("main.rb"), "main", async {
+                fixture.wait_for_a_request().await;
+                fixture.current.select("ep02").unwrap();
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fixture.save_dialog.opened.lock().unwrap()[0].0,
+            fixture.dir.path().join("ep01.lst")
+        );
+        assert_eq!(
+            fixture.picked_text().unwrap(),
+            "true true 你好/EN:你好 世界/EN:世界"
+        );
+    }
+
+    // @behavior SR-128
+    #[tokio::test]
+    async fn cancels_a_macro_while_the_save_dialog_is_open() {
+        let main = "Tsuzuri.macro(:main) { |c| c.export(:list); c.edit { |s| [] } }";
+        let mut fixture = exporting("sr-export-open", main).await;
+        fixture.save_dialog.answer = None;
+
+        let result = fixture
+            .run_script_beside(&fixture.script("main.rb"), "main", async {
+                while fixture.save_dialog.opened.lock().unwrap().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                fixture.lock.cancel();
+            })
+            .await;
+        let waiting_answer = fixture.save_dialog.waiting.lock().unwrap().remove(0);
+        let _ = waiting_answer.send(Some(fixture.picked_path()));
+
+        assert_eq!(result, Err(Failure::ModeCancelled));
+        assert_eq!(fixture.picked_text(), None);
+        assert_eq!(fixture.texts("ep01.srt"), ["你好", "世界"]);
+    }
+
     // @behavior SR-031
     #[tokio::test]
     async fn writes_the_text_of_an_export_format() {
@@ -2270,6 +2519,7 @@ mod tests {
             transcription: &no_transcription_tools(),
             diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
+            save_dialog: &FakeSaveDialog::default(),
         };
 
         crate::steps::run_mode(
@@ -2309,6 +2559,7 @@ mod tests {
             transcription: &no_transcription_tools(),
             diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
+            save_dialog: &FakeSaveDialog::default(),
         };
 
         crate::steps::run_mode(
@@ -2344,6 +2595,7 @@ mod tests {
             transcription: &no_transcription_tools(),
             diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
+            save_dialog: &FakeSaveDialog::default(),
         };
         crate::steps::run_mode(
             &mode,

@@ -1,6 +1,6 @@
 use tauri::{AppHandle, State};
 
-use super::{Diarization, DiarizeMode, Tools};
+use super::{Diarization, DiarizeMode, Executables};
 use crate::failure::Failure;
 use crate::processes::Processes;
 use crate::project::CurrentProject;
@@ -23,14 +23,14 @@ pub async fn diarize(
     resident.make_room(run.ports()).await;
     let [ffmpeg] =
         toolchain::find_ready_executables(settings::resolver(&app)?, [toolchain::FFMPEG]).await?;
-    let tools = Tools {
+    let executables = Executables {
         ffmpeg,
         diarizer: std::env::current_exe()?,
     };
     let models = settings::load_settings(&app)?;
     let work = work_directory(&app, DiarizeMode::NAME)?;
     let mode = DiarizeMode {
-        tools: &tools,
+        executables: &executables,
         models: &models,
         work: &work,
     };

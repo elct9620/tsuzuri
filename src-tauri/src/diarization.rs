@@ -33,7 +33,7 @@ pub struct Diarization {
 }
 
 /// The executables a diarization runs: ffmpeg, then the app itself as the diarize Step.
-pub struct Tools {
+pub struct Executables {
     pub ffmpeg: PathBuf,
     pub diarizer: PathBuf,
 }
@@ -41,7 +41,7 @@ pub struct Tools {
 /// The Diarize Mode on the Current Resource: converts its whole media file, runs the diarize Step
 /// and gives the Segments of its subtitle the Speakers heard.
 pub struct DiarizeMode<'a> {
-    pub tools: &'a Tools,
+    pub executables: &'a Executables,
     pub models: &'a ModelSettings,
     pub work: &'a Path,
 }
@@ -66,7 +66,7 @@ impl Mode for DiarizeMode<'_> {
         mut phases: Phases,
     ) -> Result<Diarization, Failure> {
         let DiarizeMode {
-            tools,
+            executables,
             models,
             work,
         } = *self;
@@ -76,8 +76,15 @@ impl Mode for DiarizeMode<'_> {
         let wav = work.join("audio.wav");
         let turns_path = work.join("turns.json");
 
-        let audio_bytes =
-            convert_speech(ports, &mut phases, &tools.ffmpeg, &job.media, None, &wav).await?;
+        let audio_bytes = convert_speech(
+            ports,
+            &mut phases,
+            &executables.ffmpeg,
+            &job.media,
+            None,
+            &wav,
+        )
+        .await?;
 
         enter(ports, &mut phases, Phase::Loading);
         let start = Instant::now();
@@ -91,7 +98,7 @@ impl Mode for DiarizeMode<'_> {
         run_step(
             ports,
             DIARIZATION_STEP,
-            &tools.diarizer,
+            &executables.diarizer,
             &args,
             |line| {
                 if let Some(percent) = subcommand::progress(line) {
@@ -179,7 +186,7 @@ mod tests {
 
     struct Fixture {
         mode: ModeFixture,
-        tools: Tools,
+        executables: Executables,
         settings: ModelSettings,
     }
 
@@ -196,7 +203,7 @@ mod tests {
         fn new(name: &str) -> Fixture {
             let mode = ModeFixture::new(name);
             let dir = &mode.dir;
-            let tools = Tools {
+            let executables = Executables {
                 ffmpeg: dir.script("ffmpeg", RECORDING_FFMPEG),
                 diarizer: dir.script("tsuzuri", DIARIZER),
             };
@@ -209,7 +216,7 @@ mod tests {
             );
             let fixture = Fixture {
                 mode,
-                tools,
+                executables,
                 settings,
             };
             let project_dir = fixture.project_dir();
@@ -239,7 +246,7 @@ mod tests {
         async fn run(&self) -> Result<Diarization, Failure> {
             self.mode
                 .run(&DiarizeMode {
-                    tools: &self.tools,
+                    executables: &self.executables,
                     models: &self.settings,
                     work: &self.work_dir(),
                 })
@@ -362,7 +369,8 @@ mod tests {
 
         fixture.diarize().await.unwrap();
 
-        let args = std::fs::read_to_string(fixture.tools.ffmpeg.with_extension("args")).unwrap();
+        let args =
+            std::fs::read_to_string(fixture.executables.ffmpeg.with_extension("args")).unwrap();
         assert!(!args.contains("-ss"));
         assert!(args.contains("-ar 16000 -ac 1 -c:a pcm_s16le"));
     }
@@ -390,7 +398,7 @@ mod tests {
         let result = fixture.diarize().await;
 
         assert!(matches!(result, Err(Failure::ModelNotChosen { .. })));
-        assert!(!fixture.tools.ffmpeg.with_extension("args").exists());
+        assert!(!fixture.executables.ffmpeg.with_extension("args").exists());
     }
 
     // @behavior DZ-014
@@ -402,7 +410,7 @@ mod tests {
         let result = fixture.diarize().await;
 
         assert!(matches!(result, Err(Failure::NoSubtitle)));
-        assert!(!fixture.tools.ffmpeg.with_extension("args").exists());
+        assert!(!fixture.executables.ffmpeg.with_extension("args").exists());
     }
 
     /// Runs the whole Mode as the app does, with real Components: `TSUZURI_E2E_FFMPEG`, the app
@@ -414,7 +422,7 @@ mod tests {
     async fn diarizes_a_real_recording_through_the_app() {
         let env = |name: &str| PathBuf::from(std::env::var(name).unwrap());
         let mut fixture = Fixture::new("dz-e2e");
-        fixture.tools = Tools {
+        fixture.executables = Executables {
             ffmpeg: env("TSUZURI_E2E_FFMPEG"),
             diarizer: env("TSUZURI_E2E_APP"),
         };
@@ -451,7 +459,7 @@ mod tests {
     async fn names_the_diarize_step_when_it_fails() {
         let fixture = Fixture::new("dz-step-fails");
         write_executable(
-            &fixture.tools.diarizer,
+            &fixture.executables.diarizer,
             "#!/bin/sh\necho 'not a model' >&2\nexit 1\n",
         );
 

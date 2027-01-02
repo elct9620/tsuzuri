@@ -37,7 +37,7 @@ fn whisper_script_writing(started_marker: &Path, first_text: &str) -> String {
 
 struct Fixture {
     mode: ModeFixture,
-    tools: Tools,
+    executables: Executables,
     settings: ModelSettings,
     transcription: TranscriptionSettings,
     whisper_started: PathBuf,
@@ -48,7 +48,7 @@ impl Fixture {
         let mode = ModeFixture::new(name);
         let dir = &mode.dir;
         let whisper_started = dir.path().join("whisper-started");
-        let tools = Tools {
+        let executables = Executables {
             ffmpeg: dir.script("ffmpeg", ffmpeg),
             whisper: dir.script("whisper-cli", &whisper_script(&whisper_started)),
         };
@@ -61,7 +61,7 @@ impl Fixture {
         );
         Fixture {
             mode,
-            tools,
+            executables,
             settings,
             transcription: TranscriptionSettings::default(),
             whisper_started,
@@ -71,7 +71,7 @@ impl Fixture {
     /// This fixture with whisper-cli writing `first_text` as its first cue.
     fn with_whisper_writing(self, first_text: &str) -> Fixture {
         write_executable(
-            &self.tools.whisper,
+            &self.executables.whisper,
             &whisper_script_writing(&self.whisper_started, first_text),
         );
         self
@@ -124,7 +124,7 @@ impl Fixture {
     async fn run(&self, request: TranscriptionRequest) -> Result<Transcription, Failure> {
         self.mode
             .run(&TranscribeMode {
-                tools: &self.tools,
+                executables: &self.executables,
                 models: &self.settings,
                 settings: self.transcription,
                 request,
@@ -178,7 +178,7 @@ impl Fixture {
 
     /// The arguments ffmpeg last ran with, when it records them.
     fn ffmpeg_args(&self) -> String {
-        std::fs::read_to_string(self.tools.ffmpeg.with_extension("args")).unwrap()
+        std::fs::read_to_string(self.executables.ffmpeg.with_extension("args")).unwrap()
     }
 }
 
@@ -770,7 +770,7 @@ async fn stops_at_a_failed_conversion() {
 #[tokio::test]
 async fn names_the_transcribe_step_when_whisper_fails() {
     let fixture = Fixture::new("tx-whisper-fails", RECORDING_FFMPEG);
-    write_executable(&fixture.tools.whisper, "#!/bin/sh\nexit 1\n");
+    write_executable(&fixture.executables.whisper, "#!/bin/sh\nexit 1\n");
 
     let error = fixture.transcribe().await.unwrap_err();
 
@@ -873,7 +873,7 @@ async fn transcribes_real_media_with_vendored_components() {
             .await
             .unwrap();
     let dir = TempDir::new("tx-e2e");
-    let tools = Tools { ffmpeg, whisper };
+    let executables = Executables { ffmpeg, whisper };
     let mut settings = ModelSettings::default();
     settings.choose(ModelSlot::Transcription, ModelSource::File { path: model });
     let app = mode_app();
@@ -892,7 +892,7 @@ async fn transcribes_real_media_with_vendored_components() {
 
     let transcription = run_mode(
         &TranscribeMode {
-            tools: &tools,
+            executables: &executables,
             models: &settings,
             settings: TranscriptionSettings::default(),
             request,

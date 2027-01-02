@@ -791,6 +791,17 @@ describe("SegmentList", () => {
     ]).toEqual([true, true]);
   });
 
+  // @behavior SR-098
+  it("shows Placeholder rows while a Macro transcribes", async () => {
+    await hold(projectOf({ segments: [] }));
+
+    run.begin("script");
+    run.show({ phase: "transcribe", percent: null });
+    await settle();
+
+    expect(placeholders()).toBeGreaterThan(0);
+  });
+
   // @behavior ED-009
   it("shows a Placeholder over the Batch being translated", async () => {
     await hold(

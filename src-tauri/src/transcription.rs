@@ -9,13 +9,15 @@ use crate::failure::Failure;
 use crate::language::Language;
 use crate::progress::{enter, Progress};
 use crate::project::{
-    CurrentProject, ResourceHold, SegmentSpan, TranscriptionRequest, TranscriptionTarget,
+    CurrentProject, MacroTarget, ResourceHold, SegmentSpan, TranscriptionRequest,
+    TranscriptionScope, TranscriptionTarget,
 };
 use crate::steps::{convert_speech, run_step, Mode, ModeRun, Steps, WorkDir, TRANSCRIPTION_STEP};
 use crate::timing::Phase;
 use crate::timing::{PhaseTiming, Phases};
-use crate::toolchain::{ModelSettings, ModelSlot};
+use crate::toolchain::{self, ModelSettings, ModelSlot, Resolver};
 use crate::transcript::{Transcript, WrittenText};
+use crate::translation::ResidentLlama;
 
 pub mod commands;
 pub mod settings;
@@ -35,15 +37,65 @@ pub struct Transcription {
     written_span: Option<SegmentSpan>,
 }
 
-pub struct Tools {
+pub struct Executables {
     pub ffmpeg: PathBuf,
     pub whisper: PathBuf,
+}
+
+/// What this machine transcribes with, as its settings say. Finding the executables runs them, so
+/// they are looked for only once something is transcribed.
+pub struct TranscriptionTools<'a> {
+    pub resolver: Resolver,
+    pub model_settings: ModelSettings,
+    pub settings: TranscriptionSettings,
+    pub resident: &'a ResidentLlama,
+}
+
+impl TranscriptionTools<'_> {
+    /// Finds the executables a transcription runs, once the translation Model has made way for
+    /// whisper's, as only one Model is loaded at a time.
+    async fn prepare(&self, steps: &impl Steps) -> Result<Executables, Failure> {
+        self.resident.make_room(steps).await;
+        let [ffmpeg, whisper] = toolchain::find_ready_executables(
+            self.resolver.clone(),
+            [toolchain::FFMPEG, toolchain::WHISPER],
+        )
+        .await?;
+        Ok(Executables { ffmpeg, whisper })
+    }
+
+    /// Transcribes the whole media file of the Resource the Macro of `run` started on, over a
+    /// subtitle it may have, under the hold the Macro already has. Its intermediate files are kept
+    /// in `work` until the Macro ends.
+    pub async fn transcribe<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &MacroTarget,
+        work: &Path,
+    ) -> Result<Transcription, Failure> {
+        let phases = Phases::start(TranscribeMode::NAME, Phase::Preparation);
+        let request = TranscriptionRequest {
+            is_overwrite_allowed: true,
+            scope: TranscriptionScope::Whole,
+        };
+        let job = project.macro_transcription_target(target, request)?;
+        TranscribeMode {
+            executables: &self.prepare(run.ports()).await?,
+            models: &self.model_settings,
+            settings: self.settings,
+            request,
+            work,
+        }
+        .run(run, project, job, phases)
+        .await
+    }
 }
 
 /// The Transcribe Mode on the Current Resource: converts its media file, or the Audio Window
 /// asked for, runs whisper-cli and writes what it heard as the Primary Language subtitle.
 pub struct TranscribeMode<'a> {
-    pub tools: &'a Tools,
+    pub executables: &'a Executables,
     pub models: &'a ModelSettings,
     pub settings: TranscriptionSettings,
     pub request: TranscriptionRequest,
@@ -70,7 +122,7 @@ impl Mode for TranscribeMode<'_> {
         mut phases: Phases,
     ) -> Result<Transcription, Failure> {
         let TranscribeMode {
-            tools,
+            executables,
             models,
             settings,
             work,
@@ -99,8 +151,15 @@ impl Mode for TranscribeMode<'_> {
         let wav = work.join("audio.wav");
         let srt_prefix = work.join("transcript");
 
-        let audio_bytes =
-            convert_speech(ports, &mut phases, &tools.ffmpeg, input, job.window, &wav).await?;
+        let audio_bytes = convert_speech(
+            ports,
+            &mut phases,
+            &executables.ffmpeg,
+            input,
+            job.window,
+            &wav,
+        )
+        .await?;
 
         enter(ports, &mut phases, Phase::Loading);
         let start = Instant::now();
@@ -109,7 +168,7 @@ impl Mode for TranscribeMode<'_> {
         run_step(
             ports,
             TRANSCRIPTION_STEP,
-            &tools.whisper,
+            &executables.whisper,
             &whisper::transcription_args(&plan, &wav, &srt_prefix),
             |line| {
                 if line.starts_with(whisper::START_MARK) {

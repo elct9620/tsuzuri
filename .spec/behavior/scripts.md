@@ -7,10 +7,11 @@ What a Script reads of the Current Resource and which Scripts Tsuzuri loads, so 
 - `src-tauri/src/script.rs`
 - `src-tauri/src/script/*.rs`
 - `src-tauri/src/project/current/tests/script_behavior.rs`
-- `src-tauri/tests/script_output.rs`
+- `src-tauri/tests/script_step.rs`
 - `src/ui/failure.test.ts`
 - `examples/scripts/*.rb`
 - `src/components/MacroMenu.test.ts`
+- `src/components/SegmentList.test.ts`
 - `src/components/TaskProgress.test.ts`
 - `src/components/ExportMenu.test.ts`
 - `src/components/settings/general/Scripts.test.ts`
@@ -47,7 +48,7 @@ A blank translation already counts as none when a subtitle is written, so the Sn
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 1.0` |
+| Given | the app's script API at `1.2` and a Script opening with `# tsuzuri-api: 1.0` |
 | When | whether it loads is checked |
 | Then | it loads |
 
@@ -57,7 +58,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 1.2` |
+| Given | the app's script API at `1.2` and a Script opening with `# tsuzuri-api: 1.3` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -65,7 +66,7 @@ A newer minor version may call what this app does not offer yet.
 
 | Step | Statement |
 | --- | --- |
-| Given | the app's script API at `1.1` and a Script opening with `# tsuzuri-api: 2.0` |
+| Given | the app's script API at `1.2` and a Script opening with `# tsuzuri-api: 2.0` |
 | When | whether it loads is checked |
 | Then | it does not load |
 
@@ -615,15 +616,15 @@ A translation moves no Segment, so a Macro's later steps can still work on the S
 | When | the translation is written |
 | Then | the Snapshot still has the second Segment checked |
 
-## `SR-068` Keeping the Script's step running while a Macro translates
+## `SR-068` Keeping the Script's step running while a Macro runs a task
 
 What a Macro asks for is up to its Script, so its Phases cannot be laid out ahead.
 
 | Step | Statement |
 | --- | --- |
 | Given | a Macro running on the Current Resource |
-| When | a translate progress event of 63% with 132 done of 210 arrives |
-| Then | the editor lists preparing the Components as done and running the Script as the one running, and shows the Phase, its percentage and 132 / 210 |
+| When | a transcribe progress event of 42% arrives, then a translate one of 63% with 132 done of 210 |
+| Then | each time the editor lists preparing the Components as done and running the Script as the one running, and shows the Phase with its percentage, the latter with 132 / 210 |
 
 ## `SR-069` Joining a cut sentence before the example Macro translates
 
@@ -826,3 +827,71 @@ Both work on the Segments of a subtitle, and only a transcription starts one.
 | Given | a Resource with only a media file, one with only a subtitle and one with neither |
 | When | the Macros menu is drawn for each |
 | Then | a Macro can be chosen for the first two, and not for the last |
+
+## `SR-091` Transcribing in a Macro
+
+The transcription covers the whole media file, and starts with what the Transcribe dialog starts with. The steps after it work on what it wrote.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with a media file and no subtitle, in which whisper-cli hears two Segments |
+| When | a Macro transcribes it |
+| Then | the subtitle holds the two Segments, the call answers the positions 0 and 1, and the Snapshot holds both |
+
+## `SR-092` Transcribing in a Macro over the subtitle there is
+
+A Macro asks nobody halfway, as a translation in one does not either, so a Script that means to keep the subtitle checks for Segments first. What was there is kept as before any transcription, and comes back by undoing it.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource holding `你好` and `世界`, and a Macro that transcribes and then keeps the first Segment |
+| When | the change is undone twice |
+| Then | the first undo brings back what was transcribed, and the second `你好` and `世界` |
+
+## `SR-093` Freeing the translation Model before a Macro transcribes
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation Model kept for 60 seconds after a translation |
+| When | a Macro translates and then transcribes |
+| Then | the translation Model is freed before the transcription starts a Component |
+
+## `SR-094` Transcribing the Resource a Macro started on once another is selected
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro transcribing `ep01` |
+| When | `ep02` is selected while it does |
+| Then | the transcription is written to `ep01`, and `ep02` stays current and has no subtitle |
+
+## `SR-095` Raising in the Script why a transcription failed
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro merging two Segments and then transcribing, and a whisper-cli failing with `no speech` after its first Segment |
+| When | the Macro runs |
+| Then | the call raises `Tsuzuri::Error` reading `step-failed (step: transcribe, detail: no speech)`, and the merged Segment stays and is shown |
+
+## `SR-096` Keeping the steps before a Macro is cancelled while it transcribes
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro transcribing once its edit merged two Segments |
+| When | it is cancelled |
+| Then | the merged Segment stays and is shown |
+
+## `SR-097` Asking the app to transcribe
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macro `print` of `print.rb`, printing with `p` what `transcribe` answers, and a Snapshot holding no Segment |
+| When | the app starts itself as `script macro` on it, and is answered with one Segment |
+| Then | its output is the line `request` alone, the request file asks for `transcribe` and nothing more, and the file it prints to holds `[0]` |
+
+## `SR-098` Showing Placeholders while a Macro transcribes
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro running on a Resource with no Segments |
+| When | it reaches transcribing |
+| Then | the editor shows Placeholder rows |

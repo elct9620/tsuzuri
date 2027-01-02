@@ -1742,9 +1742,9 @@ prelude 不帶檔名編譯，它的行因此不會出現。錯誤訊息經 stder
 
 ```ruby
 context.snapshot                          # current Snapshot
-written = context.transcribe(segments: [12, 13])   # dialog defaults, ui 5
+context.transcribe                        # whole media file
 context.diarize
-context.translate(to: "en", segments: written)
+context.translate(to: "en", segments: [12, 13])
 context.edit { |snapshot| ... }           # 14.6
 context.export(:tsv_numbered)             # save dialog, no path
 context.run(:merge_runs)                  # another macro
@@ -1759,7 +1759,7 @@ context.run(:merge_runs)                  # another macro
 | 使用者取消 | 結束子行程，已完成的步驟留著 |
 | 沒接住的錯誤 | 結束巨集並通知，已完成的步驟留著 |
 
-目前有 `snapshot`、`edit` 與 `translate`，其餘之後才做。參數對應對話方塊可改的項目，唯讀的沿用專案設定。巨集呼叫的任務在巨集自己的輪次裡執行，中途不再確認覆蓋，每步各算一步復原。
+目前有 `snapshot`、`edit`、`transcribe` 與 `translate`，其餘之後才做。參數對應對話方塊可改的項目，唯讀的沿用專案設定。巨集呼叫的任務在巨集自己的輪次裡執行，中途不再確認覆蓋，每步各算一步復原。
 
 #### 14.11.1 來回
 
@@ -1779,7 +1779,21 @@ context.run(:merge_runs)                  # another macro
 
 `sort`、`index` 這類由 C 呼叫區塊的方法不能離開 Fiber，在裡面呼叫動作會丟出 `FiberError`。
 
-#### 14.11.2 翻譯
+#### 14.11.2 轉錄
+
+`transcribe` 照轉錄對話方塊剛打開時的選項轉錄整份媒體檔，沒有參數。
+
+| 情況 | 結果 |
+|---|---|
+| 還沒有字幕 | 建立主語言字幕 |
+| 已有字幕 | 直接取代；備份依 2.5 |
+| 沒有媒體檔 | 丟出 `Tsuzuri::Error` |
+| 常駐翻譯模型 | 先釋放 |
+| 轉錄後辨識（專案設定） | 不執行，屬於對話方塊 |
+
+它回傳寫好的位置，也就是全部段落，勾選隨舊段落消失。要保留字幕的腳本先看 `snapshot.segments.empty?`。只重轉幾段的 `segments:` 之後再做，因為 App 一次只能重轉一個連續範圍（7.5）。
+
+#### 14.11.3 翻譯
 
 `translate` 照翻譯對話方塊剛打開時的選項執行，只能指定語言與段落。
 
@@ -1793,9 +1807,13 @@ context.run(:merge_runs)                  # another macro
 
 它回傳寫好譯文的位置。段落沒有移動，所以勾選留著。只翻幾段就建立新譯文，檔案看起來會像翻完了，所以拒絕。
 
-| 執行中切到別的資源 | 結果 |
+#### 14.11.4 切換資源
+
+任務執行中使用者可以切到別的資源，已經開始的任務照樣寫回巨集開始時的那個。
+
+| 之後的步驟 | 結果 |
 |---|---|
-| 翻譯 | 照樣寫回原本的資源 |
+| 轉錄、翻譯 | 照樣寫回原本的資源 |
 | 編輯 | 拒絕，它會取代畫面上的字幕 |
 
 ### 14.12 匯出格式

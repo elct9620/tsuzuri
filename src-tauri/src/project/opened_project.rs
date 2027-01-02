@@ -968,31 +968,38 @@ impl Project {
         Ok(())
     }
 
-    /// The Current Resource's media file, the Language to transcribe it in, the subtitle to write
+    /// The named Resource's media file, the Language to transcribe it in, the subtitle to write
     /// and the Audio Window `request` covers, refused when that subtitle exists unless `request`
-    /// allows writing over it.
+    /// allows writing over it. A scope names Segments as the editor shows them, so only the Current
+    /// Resource has any to name.
     pub(super) fn transcription_target(
         &self,
+        name: &str,
         request: TranscriptionRequest,
     ) -> Result<TranscriptionTarget, Failure> {
-        let resource = self.resource(&self.current()?.name)?;
+        let resource = self.resource(name)?;
         let media = resource.media.clone().ok_or(Failure::NoMedia)?;
-        let window = request
-            .scope
-            .audio_window(&self.current()?.transcript.segments)
-            .map_err(|SegmentSpan { first, last }| Failure::Internal {
-                detail: format!("no Segments at {first}..={last}"),
-            })?;
+        let shown_segments = match self.is_current(name) {
+            true => &self.current()?.transcript.segments[..],
+            false => &[],
+        };
+        let window =
+            request
+                .scope
+                .audio_window(shown_segments)
+                .map_err(|SegmentSpan { first, last }| Failure::Internal {
+                    detail: format!("no Segments at {first}..={last}"),
+                })?;
         let subtitle = match &resource.subtitle {
             Some(path) if !request.is_overwrite_allowed => {
                 return Err(Failure::SubtitleExists { path: path.clone() })
             }
             Some(path) => path.clone(),
-            None => self.export_path(WrittenText::Original, ExportKind::Srt)?,
+            None => self.directory.join(files::file_name(name, [])),
         };
         Ok(TranscriptionTarget {
             directory: self.directory.clone(),
-            name: self.current()?.name.clone(),
+            name: name.to_string(),
             media,
             subtitle,
             language: self.language,

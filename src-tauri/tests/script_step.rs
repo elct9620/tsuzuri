@@ -1,5 +1,5 @@
-//! What a Script prints, run by the built app: mruby writes it to the process's own output, which a
-//! test within one process cannot tell from the test's own.
+//! The script Step, run by the built app: what it tells the app on its output, apart from what its
+//! Script prints, which a test within one process cannot tell from the test's own.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -62,9 +62,14 @@ fn files_in(directory: &Path) -> Vec<String> {
     names
 }
 
-/// Runs the Macro `print` of `script` on `GREETING` in `dir`, answering each thing it asks for.
-fn run_macro(dir: &RunDir, script: &Path) -> Output {
-    dir.write("snapshot.json", GREETING);
+/// A Resource with no subtitle yet.
+const UNTRANSCRIBED: &str =
+    r#"{"primary": "zh-TW", "languages": ["zh-TW"], "checked_segments": [], "segments": []}"#;
+
+/// Runs the Macro `print` of `script` on `snapshot` in `dir`, answering what it asks for with
+/// `GREETING`.
+fn run_macro(dir: &RunDir, script: &Path, snapshot: &str) -> Output {
+    dir.write("snapshot.json", snapshot);
     dir.write(
         "answer.json",
         &format!(r#"{{"snapshot": {GREETING}, "refusal": null}}"#),
@@ -95,13 +100,38 @@ fn keeps_what_a_macro_prints_out_of_what_it_tells_the_app() {
          end",
     );
 
-    let output = run_macro(&dir, &script);
+    let output = run_macro(&dir, &script, GREETING);
 
     assert_eq!(
         (streams(&output), dir.read("logs/print.rb.log")),
         (
             (Some(0), "request\n".to_string(), String::new()),
             "你好1\n".to_string()
+        )
+    );
+}
+
+// @behavior SR-097
+#[test]
+fn asks_the_app_to_transcribe() {
+    let dir = RunDir::new("script-step-transcribe");
+    let script = dir.write(
+        "print.rb",
+        "Tsuzuri.macro(:print) { |context| p context.transcribe }",
+    );
+
+    let output = run_macro(&dir, &script, UNTRANSCRIBED);
+
+    assert_eq!(
+        (
+            streams(&output),
+            dir.read("request.json"),
+            dir.read("logs/print.rb.log")
+        ),
+        (
+            (Some(0), "request\n".to_string(), String::new()),
+            r#"{"kind":"transcribe"}"#.to_string(),
+            "[0]\n".to_string()
         )
     );
 }

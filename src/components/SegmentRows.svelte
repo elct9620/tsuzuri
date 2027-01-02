@@ -111,7 +111,11 @@
       comparison.cuesByLanguage,
     ),
   );
-  const isTranscribing = $derived(run.task === "transcription");
+  /** Whether Segments are being transcribed, by the task or by what a Macro asks for. */
+  const isTranscribing = $derived(
+    run.task === "transcription" ||
+      (run.task === "script" && run.reachedPhase === "transcribe"),
+  );
   const isAwaitingSegments = $derived(segments.length === 0 && isTranscribing);
   const placeholderCount = $derived(
     placeholders.isShown || isAwaitingSegments

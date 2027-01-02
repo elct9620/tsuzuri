@@ -27,6 +27,8 @@ pub enum MacroRequest {
         to: Language,
         segments: Option<Vec<usize>>,
     },
+    /// Transcribe the whole media file as the Transcribe Mode does, over the subtitle there is.
+    Transcribe,
     /// End the Macro with the refusal it was last answered, which its Script did not rescue. It
     /// waits for no answer.
     EndRefused,

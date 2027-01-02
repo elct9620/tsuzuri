@@ -480,7 +480,7 @@ impl CurrentProject {
     ) -> Result<(TranscriptionTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
         let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
-        let target = project.transcription_target(request)?;
+        let target = project.transcription_target(&project.current()?.name, request)?;
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
             &target.name,
@@ -546,6 +546,22 @@ impl CurrentProject {
             .filter(|project| project.directory == target.directory)
             .ok_or(Failure::NoResource)?
             .script_snapshot(&target.name, checked_segments)
+    }
+
+    /// What a transcription the Macro running on `macro_target` asks for starts from, of the Resource
+    /// the Macro started on, whichever is current now, as `hold_for_transcription` answers it. The
+    /// Macro already holds every subtitle of it, so nothing more is held.
+    pub fn macro_transcription_target(
+        &self,
+        macro_target: &MacroTarget,
+        request: TranscriptionRequest,
+    ) -> Result<TranscriptionTarget, Failure> {
+        self.lock()
+            .project
+            .as_ref()
+            .filter(|project| project.directory == macro_target.directory)
+            .ok_or(Failure::NoResource)?
+            .transcription_target(&macro_target.name, request)
     }
 
     /// What a translation the Macro running on `macro_target` asks for starts from, of the Resource
@@ -705,8 +721,8 @@ impl CurrentProject {
         });
     }
 
-    /// Shows the Resource as its files hold it again, once a translation a Macro asked for failed
-    /// partway while the Macro goes on.
+    /// Shows the Resource as its files hold it again, once a task a Macro asked for failed partway
+    /// while the Macro goes on.
     pub fn end_progress(&self) {
         self.change_progress(|progress| *progress = None);
         self.mark_pending_batch(None);

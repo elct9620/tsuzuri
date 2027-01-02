@@ -1,13 +1,13 @@
 use tauri::{AppHandle, State};
 
-use super::{Tools, TranscribeMode, Transcription, TranscriptionSettings};
+use super::{TranscribeMode, Transcription, TranscriptionSettings, TranscriptionTools};
 use crate::failure::Failure;
 use crate::json_settings;
 use crate::processes::Processes;
 use crate::project::{CurrentProject, TranscriptionRequest, TranscriptionScope};
 use crate::steps::commands::{begin_mode, work_directory};
 use crate::steps::{run_mode, Mode, ModeLock};
-use crate::toolchain::{self, settings};
+use crate::toolchain::settings;
 use crate::translation::ResidentLlama;
 
 #[tauri::command]
@@ -22,21 +22,12 @@ pub async fn transcribe(
     scope: TranscriptionScope,
 ) -> Result<Transcription, Failure> {
     let (run, phases) = begin_mode(&app, &mode_lock, &processes, TranscribeMode::NAME).await;
-    // Only one Model is loaded at a time, so the translation Model makes way for whisper's.
-    resident.make_room(run.ports()).await;
-    let [ffmpeg, whisper] = toolchain::find_ready_executables(
-        settings::resolver(&app)?,
-        [toolchain::FFMPEG, toolchain::WHISPER],
-    )
-    .await?;
-    let tools = Tools { ffmpeg, whisper };
-    let models = settings::load_settings(&app)?;
-    let general_settings = TranscriptionSettings::load(&json_settings::settings_dir(&app)?)?;
+    let tools = transcription_tools(&app, &resident)?;
     let work = work_directory(&app, TranscribeMode::NAME)?;
     let mode = TranscribeMode {
-        tools: &tools,
-        models: &models,
-        settings: general_settings,
+        executables: &tools.prepare(run.ports()).await?,
+        models: &tools.model_settings,
+        settings: tools.settings,
         request: TranscriptionRequest {
             is_overwrite_allowed: overwrite,
             scope,
@@ -44,6 +35,19 @@ pub async fn transcribe(
         work: &work,
     };
     run_mode(&mode, &run, current.inner(), phases).await
+}
+
+/// What the settings saved now transcribe with, `resident` making way for it.
+pub fn transcription_tools<'a>(
+    app: &AppHandle,
+    resident: &'a ResidentLlama,
+) -> Result<TranscriptionTools<'a>, Failure> {
+    Ok(TranscriptionTools {
+        resolver: settings::resolver(app)?,
+        model_settings: settings::load_settings(app)?,
+        settings: TranscriptionSettings::load(&json_settings::settings_dir(app)?)?,
+        resident,
+    })
 }
 
 #[tauri::command]

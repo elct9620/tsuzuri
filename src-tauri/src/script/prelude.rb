@@ -36,6 +36,13 @@ module Tsuzuri
       @snapshot
     end
 
+    # Transcribes the whole media file with what the Transcribe dialog starts with, in place of the
+    # subtitle there is, if any. Answers the positions of the Segments it wrote.
+    def transcribe
+      __ask({ kind: "transcribe" })
+      (0...@snapshot.segments.size).to_a
+    end
+
     # Translates the original into the Language `to` with what the Translate dialog starts with:
     # every Segment, written over a translation there already is, or only those at `segments`,
     # positions in the Snapshot, again into that translation. Answers the positions asked for that

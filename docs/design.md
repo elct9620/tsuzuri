@@ -1581,7 +1581,7 @@ segment.with(end_ms: 9000)
 | `texts` | 語言代碼對文字，無譯文無鍵 |
 | `checked` | 勾選段落在 `segments` 的位置 |
 
-空白譯文當成沒有譯文，同 `cue_text`。勾選用位置而非物件，因為內容相同的兩段以值比較會相等。
+還沒有字幕的資源，`segments` 是空陣列。空白譯文當成沒有譯文，同 `cue_text`。勾選用位置而非物件，因為內容相同的兩段以值比較會相等。
 
 ### 14.5 譯文對齊
 
@@ -1753,6 +1753,7 @@ context.run(:merge_runs)                  # another macro
 | 情況 | 結果 |
 |---|---|
 | 對話方塊停用的條件 | 丟出 `Tsuzuri::Error` |
+| 沒有字幕時編輯 | 丟出 `Tsuzuri::Error` |
 | 編輯不合規則 | 丟出 `Tsuzuri::Error`，帶原因 |
 | 任務失敗 | 丟出 `Tsuzuri::Error`，帶原因 |
 | 使用者取消 | 結束子行程，已完成的步驟留著 |

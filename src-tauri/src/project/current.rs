@@ -549,20 +549,23 @@ impl CurrentProject {
     }
 
     /// What a translation the Macro running on `macro_target` asks for starts from, of the Resource
-    /// the Macro started on, whichever is current now, as `hold_for_translation` answers it. The
-    /// Macro already holds every subtitle of it, so nothing more is held.
+    /// the Macro started on, whichever is current now, as `hold_for_translation` answers it; refused
+    /// without an original subtitle, which a Macro may start without. The Macro already holds every
+    /// subtitle of it, so nothing more is held.
     pub fn macro_translation_source(
         &self,
         macro_target: &MacroTarget,
         target: Language,
         indexes: Option<&[usize]>,
     ) -> Result<TranslationSource, Failure> {
-        self.lock()
+        let mut held_project = self.lock();
+        let project = held_project
             .project
             .as_mut()
             .filter(|project| project.directory == macro_target.directory)
-            .ok_or(Failure::NoResource)?
-            .start_translation(&macro_target.name, target, indexes)
+            .ok_or(Failure::NoResource)?;
+        project.resource(&macro_target.name)?.original_path()?;
+        project.start_translation(&macro_target.name, target, indexes)
     }
 
     /// Holds the Current Resource for a diarization to write, answering its media file and the

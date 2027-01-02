@@ -766,9 +766,11 @@ impl Project {
     }
 
     /// Writes `segments`, which a Script returned, over the Current Resource's original and each
-    /// of its translations, once they keep the rules of a Segment Change.
+    /// of its translations, once they keep the rules of a Segment Change; refused without an
+    /// original, as an edit starts no subtitle.
     pub(super) fn replace_segments(&mut self, segments: &[SnapshotSegment]) -> Result<(), Failure> {
         let name = self.current()?.name.clone();
+        self.resource(&name)?.original_path()?;
         let written = self
             .script_snapshot(&name, vec![])?
             .written_subtitles(segments)?;
@@ -1006,7 +1008,7 @@ impl Project {
         let name = self.current()?.name.clone();
         let resource = self.resource(&name)?;
         let media = resource.media.clone().ok_or(Failure::NoMedia)?;
-        let subtitle = resource.subtitle.clone().ok_or(Failure::NoSubtitle)?;
+        let subtitle = resource.original_path()?.to_path_buf();
         Ok(DiarizationTarget {
             directory: self.directory.clone(),
             name,

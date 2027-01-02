@@ -891,6 +891,49 @@ mod tests {
         assert_eq!(steps, [0, 1, 2]);
     }
 
+    // @behavior SR-088
+    #[tokio::test]
+    async fn starts_a_macro_on_a_resource_without_a_subtitle() {
+        let dir = directory_of("sr-macro-media", &[("ep01.mp4", "media")]);
+
+        let result = run_edits(
+            &dir,
+            &project_in(&dir),
+            "Tsuzuri.macro(:edit) { |c| raise c.snapshot.segments.inspect }",
+        )
+        .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "edit.rb:1: []".to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+    }
+
+    // @behavior SR-089
+    #[tokio::test]
+    async fn refuses_to_edit_or_translate_without_a_subtitle() {
+        let dir = directory_of("sr-macro-no-subtitle", &[("ep01.mp4", "media")]);
+        let current = project_in(&dir);
+        let segment = "Tsuzuri::Segment.new(start_ms: 0, end_ms: 9, speaker: nil, texts: {})";
+        let run_macro = |body: String| {
+            let source = format!("Tsuzuri.macro(:edit) {{ |c| {body} }}");
+            let (dir, current) = (&dir, &current);
+            async move { run_edits(dir, current, &source).await }
+        };
+
+        let results = [
+            run_macro(format!("c.edit {{ [{segment}] }}")).await,
+            run_macro("c.translate(to: 'ja')".to_string()).await,
+        ];
+
+        assert_eq!(
+            results,
+            [Err(Failure::NoSubtitle), Err(Failure::NoSubtitle)]
+        );
+        assert!(!dir.path().join("ep01.srt").exists());
+        assert!(!dir.path().join("ep01.ja.srt").exists());
+    }
+
     /// An edit that ends its first Segment before it starts, which is refused.
     const REFUSED_EDIT: &str = "c.edit { |s| [s.segments[0].with(start_ms: 500, end_ms: 100)] }";
 

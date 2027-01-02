@@ -397,7 +397,7 @@ A named sequence a Script registers, run from the Macros menu on the Current Res
 
 ### Snapshot
 
-A copy of the Current Resource a Script reads: its Primary Language and translation Languages, each Segment's times, Speaker and its text in every Language, and the positions of the Checked Segments. A translation cue matching no Segment by start and end is not in it, and is dropped when an edit is written back.
+A copy of the Current Resource a Script reads: its Primary Language and translation Languages, each Segment's times, Speaker and its text in every Language, and the positions of the Checked Segments. A Resource without a subtitle has no Segments in it. A translation cue matching no Segment by start and end is not in it, and is dropped when an edit is written back.
 
 ### Stray Process
 

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::failure::Failure;
 use crate::language::{Language, LanguagePair};
 use crate::model_source::{parse_saved_source, ModelSource};
 use crate::script::snapshot::Snapshot;
@@ -499,6 +500,11 @@ pub struct Resource {
 }
 
 impl Resource {
+    /// The original subtitle, refused when there is none yet.
+    fn original_path(&self) -> Result<&Path, Failure> {
+        self.subtitle.as_deref().ok_or(Failure::NoSubtitle)
+    }
+
     pub fn translation_path(&self, language: Language) -> Option<&Path> {
         self.translations
             .iter()

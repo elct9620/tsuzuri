@@ -798,3 +798,31 @@ Tsuzuri hands the file to the system to open, which picks the program by its ext
 | Given | an Export Format of `interview.rb`, which prints while it runs |
 | When | its text is saved |
 | Then | the Notification reads `interview.rb 有輸出`, and offers 開啟輸出 |
+
+## `SR-088` Starting a Macro on a Resource without a subtitle
+
+A Macro may be what makes the subtitle, so a media file is enough to start from.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with the media file `ep01.mp4` and no subtitle |
+| When | a Macro runs on it |
+| Then | the Snapshot it reads holds no Segment |
+
+## `SR-089` Refusing to edit or translate without a subtitle
+
+Both work on the Segments of a subtitle, and only a transcription starts one.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with the media file `ep01.mp4` and no subtitle |
+| When | a Macro returns a Segment from an edit, and another translates into `ja` |
+| Then | each fails as `no-subtitle`, and no subtitle is written |
+
+## `SR-090` Offering a Macro with a media file or a subtitle to start from
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with only a media file, one with only a subtitle and one with neither |
+| When | the Macros menu is drawn for each |
+| Then | a Macro can be chosen for the first two, and not for the last |

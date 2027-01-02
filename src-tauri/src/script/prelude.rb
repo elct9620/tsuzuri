@@ -159,3 +159,19 @@ module Tsuzuri
     end
   end
 end
+
+# mruby's own `p` and `print` write to the process's output, where a Macro tells Tsuzuri that it
+# asks for something.
+module Kernel
+  private
+
+  def p(*objects)
+    Tsuzuri.__print(objects.map { |object| "#{object.inspect}\n" }.join)
+    objects.size > 1 ? objects : objects.first
+  end
+
+  def print(*objects)
+    Tsuzuri.__print(objects.map(&:to_s).join)
+    nil
+  end
+end

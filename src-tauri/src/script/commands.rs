@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, State};
 
+use super::output::{clear_output, output_path};
 use super::{
     script_path, ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry, SCRIPTS_DIR,
 };
@@ -52,6 +53,8 @@ pub async fn run_macro(
     checked_segments: Vec<usize>,
 ) -> Result<(), Failure> {
     let script = script_path(&scripts_dir(&app)?, &script)?;
+    let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
+    clear_output(&output)?;
     let tsuzuri = std::env::current_exe()?;
     let work = work_directory(&app, MacroMode::NAME)?;
     let resident = app.state::<ResidentLlama>();
@@ -62,6 +65,7 @@ pub async fn run_macro(
         id: &id,
         checked_segments,
         work: &work,
+        output: &output,
         translation: &translation_tools(&app, &resident)?,
     };
     run_mode(&mode, &run, current.inner(), phases).await
@@ -79,6 +83,8 @@ pub async fn run_export_format(
     path: PathBuf,
 ) -> Result<(), Failure> {
     let script = script_path(&scripts_dir(&app)?, &request.script)?;
+    let output = output_path(&current.directory().ok_or(Failure::NoProject)?, &script);
+    clear_output(&output)?;
     let input = current.export_input(request.has_speakers, request.has_blank_lines)?;
     let tsuzuri = std::env::current_exe()?;
     let work = work_directory(&app, "export")?;
@@ -91,6 +97,7 @@ pub async fn run_export_format(
             &request.id,
             &input,
             &work,
+            &output,
         ))
         .await?;
     Ok(std::fs::write(&path, text)?)

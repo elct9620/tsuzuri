@@ -131,6 +131,7 @@ CO: Today we talk about privacy
   ├── tsuzuri.config.json      ← 專案設定（2.3）
   ├── glossary.csv             ← 翻譯詞彙表（9.3）
   ├── .tsuzuri/history/        ← 產出與覆蓋前的備份（2.5），不當成資源
+  ├── .tsuzuri/logs/           ← 腳本輸出（14.10.1），不當成資源
   ├── ep01.mp4  ┐
   ├── ep01.srt  ├ 資源 ep01：媒體檔、主語言字幕、en 譯文
   ├── ep01.en.srt ┘
@@ -1685,6 +1686,26 @@ end
 | 巨集 | 是一種 Mode，鎖住整份字幕 |
 
 掃描在開啟 App 與打開選單時比對 hash，只重掃有變的檔，不常駐監看。每個腳本各用一個直譯器，最上層的 `def` 才不會互相蓋掉。
+
+#### 14.10.1 腳本輸出
+
+腳本以 `p`、`print` 印出的內容（腳本輸出）寫進專案的 `.tsuzuri/logs/`，路徑由 App 交給子行程。
+
+```
+  interview.rb  ── p, print ──▶  .tsuzuri/logs/interview.rb.log     started over each run
+                ── request  ──▶  stdout ──▶ App ──▶ log
+```
+
+| 比較過的去處 | 不採用的原因 |
+|---|---|
+| 子行程的 stdout | 巨集用它通知 App，會被當成請求 |
+| 子行程的 stderr | 腳本失敗時當成錯誤訊息 |
+| App 的 log | 回報問題時會附上，不該有字幕 |
+| 通知本身 | 長輸出放不下，卡住時看不到 |
+| 腳本旁的檔案 | 腳本資料夾會混進不是腳本的檔案 |
+| App 的日誌資料夾 | 使用者不容易找到 |
+
+第一次印出才建立檔案，之後立即寫入，腳本卡住時仍留著。專案寫不進時，印出會丟出錯誤。掃描時可能沒有開啟專案，所以不留輸出。
 
 ### 14.11 巨集
 

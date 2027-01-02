@@ -2,10 +2,11 @@
 //! runs, and fails or hangs, apart from the window, and is ended by stopping the process.
 
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::exchange::{read_json, write_json, MacroExchange, MacroRequest, REQUEST_LINE};
 use super::interpreter::ScriptInterpreter;
+use super::output::ScriptOutput;
 use super::registry::ScriptFailure;
 use super::snapshot::ExportInput;
 
@@ -14,7 +15,8 @@ pub const SCRIPT_ARGUMENT: &str = "script";
 
 /// Runs the script Step when `args` (the program first) ask for it, answering its exit code. A
 /// Macro tells the app on `stdout` when it asks for something, and reads on `stdin` when the app
-/// has answered.
+/// has answered. What the Script prints goes to neither, but to the file named last; a scan runs for
+/// no Project, and leaves it out.
 pub fn run_script_subcommand(
     args: &[String],
     stdin: &mut impl BufRead,
@@ -26,18 +28,18 @@ pub fn run_script_subcommand(
     }
     let outcome = match &args[2..] {
         [mode, script, output] if mode == "scan" => write_registrations(script, output),
-        [mode, script, id, input, output] if mode == "format" => {
-            write_formatted_text(script, id, input, output)
+        [mode, script, id, input, text, output] if mode == "format" => {
+            write_formatted_text(script, id, input, text, output)
         }
-        [mode, script, id, directory] if mode == "macro" => {
-            run_macro_in(directory, script, id, stdin, stdout)
+        [mode, script, id, directory, output] if mode == "macro" => {
+            run_macro_in(directory, script, id, output, stdin, stdout)
         }
         _ => {
             let _ = writeln!(
                 stderr,
                 "usage: {SCRIPT_ARGUMENT} scan <script.rb> <registrations.json>\n       \
-                 {SCRIPT_ARGUMENT} format <script.rb> <id> <input.json> <text>\n       \
-                 {SCRIPT_ARGUMENT} macro <script.rb> <id> <directory>"
+                 {SCRIPT_ARGUMENT} format <script.rb> <id> <input.json> <text> <output.log>\n       \
+                 {SCRIPT_ARGUMENT} macro <script.rb> <id> <directory> <output.log>"
             );
             return Some(1);
         }
@@ -51,25 +53,35 @@ pub fn run_script_subcommand(
     }
 }
 
-fn load_interpreter(script: &str) -> Result<ScriptInterpreter, String> {
+/// Loads the Script at `script`, which prints to `output`.
+fn load_interpreter(
+    script: &str,
+    output: impl Write + Send + 'static,
+) -> Result<ScriptInterpreter, String> {
     let source = std::fs::read_to_string(script).map_err(|error| error.to_string())?;
-    ScriptInterpreter::load(&source).map_err(failure_message)
+    ScriptInterpreter::load(&source, output).map_err(failure_message)
 }
 
 fn write_registrations(script: &str, output: &str) -> Result<(), String> {
-    let registrations = load_interpreter(script)?
+    let registrations = load_interpreter(script, std::io::sink())?
         .registrations()
         .map_err(failure_message)?;
     write_json(Path::new(output), &registrations).map_err(|error| error.to_string())
 }
 
-fn write_formatted_text(script: &str, id: &str, input: &str, output: &str) -> Result<(), String> {
-    let interpreter = load_interpreter(script)?;
+fn write_formatted_text(
+    script: &str,
+    id: &str,
+    input: &str,
+    text: &str,
+    output: &str,
+) -> Result<(), String> {
+    let interpreter = load_interpreter(script, ScriptOutput::new(PathBuf::from(output)))?;
     let input: ExportInput = read_json(Path::new(input)).map_err(|error| error.to_string())?;
-    let text = interpreter
+    let formatted = interpreter
         .format_text(id, &input.snapshot, &input.options)
         .map_err(failure_message)?;
-    std::fs::write(output, text).map_err(|error| error.to_string())
+    std::fs::write(text, formatted).map_err(|error| error.to_string())
 }
 
 /// Runs the Macro `id` through the files in `directory`, stopping at each thing it asks for until
@@ -78,10 +90,11 @@ fn run_macro_in(
     directory: &str,
     script: &str,
     id: &str,
+    output: &str,
     stdin: &mut impl BufRead,
     stdout: &mut impl Write,
 ) -> Result<(), String> {
-    let interpreter = load_interpreter(script)?;
+    let interpreter = load_interpreter(script, ScriptOutput::new(PathBuf::from(output)))?;
     let exchange = MacroExchange::new(Path::new(directory));
     let io_message = |error: std::io::Error| error.to_string();
     let snapshot = exchange.snapshot().map_err(io_message)?;
@@ -198,7 +211,14 @@ mod tests {
         )
         .unwrap();
 
-        let (code, _) = run(&["format", &script, "count", &input, &output]);
+        let (code, _) = run(&[
+            "format",
+            &script,
+            "count",
+            &input,
+            &output,
+            &path(&dir, "format.rb.log"),
+        ]);
 
         assert_eq!(
             (code, std::fs::read_to_string(&output).unwrap()),
@@ -243,7 +263,13 @@ mod tests {
         .unwrap();
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let code = run_script_subcommand(
-            &args(&["macro", &script, "same", &path(&dir, "")]),
+            &args(&[
+                "macro",
+                &script,
+                "same",
+                &path(&dir, ""),
+                &path(&dir, "macro.rb.log"),
+            ]),
             &mut stdin.as_bytes(),
             &mut stdout,
             &mut stderr,

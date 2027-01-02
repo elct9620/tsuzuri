@@ -7,6 +7,7 @@ What a Script reads of the Current Resource and which Scripts Tsuzuri loads, so 
 - `src-tauri/src/script.rs`
 - `src-tauri/src/script/*.rs`
 - `src-tauri/src/project/current/tests/script_behavior.rs`
+- `src-tauri/tests/script_output.rs`
 - `src/ui/failure.test.ts`
 - `examples/scripts/*.rb`
 - `src/components/MacroMenu.test.ts`
@@ -649,3 +650,59 @@ A transcription may write no punctuation at all, and a sentence must not grow in
 | Given | ten Segments running on without punctuation, 90 characters in all |
 | When | the example Macro translating sentences runs |
 | Then | the subtitle holds two Segments, of 54 and 36 characters |
+
+## `SR-072` Keeping what a Macro prints out of what it tells the app
+
+A Macro tells Tsuzuri on its output that it asks for something, so a printed line there would be taken as a request, and logged. What it prints goes to a file in the Project it runs on, where the user finds it and no subtitle's text is mixed with the Scripts.
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macro `print` of `print.rb`, printing `你好` with `print`, editing, then printing the number of Segments with `p` |
+| When | the app starts itself as `script macro` on it, naming a file in a directory not made yet |
+| Then | its output is the line `request` alone, and the file holds `你好1` |
+
+## `SR-073` Starting a Script's output over each time it runs
+
+Output left by an earlier run would read as this one's.
+
+| Step | Statement |
+| --- | --- |
+| Given | `interview.rb`, whose last run in a Project printed `1` |
+| When | it is about to run there again |
+| Then | it is to print to `.tsuzuri/logs/interview.rb.log` in the Project, which is gone until it prints |
+
+## `SR-074` Writing what a Script prints at once
+
+A Script that hangs is stopped, and what it printed until then shows where.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Script still running |
+| When | it prints `你好` |
+| Then | its output file, made only then, already holds `你好` |
+
+## `SR-075` Printing as Ruby does
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format printing `1`, `nil` and `二` with `print`, then nothing, `你好` and `1, 2` with `p` |
+| When | it runs |
+| Then | `print` writes `1二` without a line ending, and `p` writes each object inspected on its own line and returns what it was given |
+
+## `SR-076` Keeping what an Export Format prints out of its text
+
+| Step | Statement |
+| --- | --- |
+| Given | an Export Format of `print.rb` printing the number of Segments with `p` and returning their text, and a Snapshot holding `你好` |
+| When | the app starts itself as `script format` on it, naming a file to print to |
+| Then | its output is empty, the text is `你好`, and the file holds `1` |
+
+## `SR-077` Leaving out what a Script prints as it is scanned
+
+A scan only reads what a Script registers, and no Project may be open to keep what its top level prints.
+
+| Step | Statement |
+| --- | --- |
+| Given | `print.rb`, printing `你好` at its top level and registering a Macro whose block prints `1` |
+| When | the app starts itself as `script scan` on it |
+| Then | its output is empty, the registrations list the Macro, and no other file is written |

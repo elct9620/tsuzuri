@@ -361,7 +361,7 @@ const en = {
     logs: "Log",
     scripts: "Scripts",
     scriptsHelp:
-      "Ruby files in this folder add Macros and Export Formats; a script that does not load is marked red with the reason",
+      "Ruby files in this folder add Macros and Export Formats; a script that does not load is marked red with the reason. What a script prints with p or print is in the project folder, under .tsuzuri/logs",
     script: "Script",
     scriptProvides: "Provides",
     scriptRegistrations: "{{macros}} macros, {{formats}} export formats",

@@ -1309,7 +1309,7 @@
 | 重新掃描 | 全部重掃 | btn |
 | 信任 | Project 的腳本才有 | btn |
 
-這台電腦的腳本不必信任，Project 的腳本依內容 hash 信任，改了要再信任。規則見 `docs/design.md` 14.7。
+這台電腦的腳本不必信任，Project 的腳本依內容 hash 信任，改了要再信任。規則見 `docs/design.md` 14.7。分區的說明會指出腳本輸出在哪裡（`docs/design.md` 14.10.1）。
 
 ## 8 匯出選單
 

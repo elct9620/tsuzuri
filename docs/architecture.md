@@ -107,6 +107,7 @@ Rust 的目錄依情境分，目錄裡的檔案依層分：情境的主檔放規
 | 範圍 | 執行 | 替身 |
 |---|---|---|
 | Rust 用例與規則 | `cargo test`，測試寫在程式旁的 `mod tests` | mock app、假元件、`fake_llama` |
+| App 執行檔 | `cargo test`，測試在 `src-tauri/tests/` | 無 |
 | 真的元件 | `cargo test -- --ignored`，需要模型與媒體檔 | 無 |
 | Webview | `pnpm test`（Vitest、happy-dom），測試在程式旁 | `mockIPC` 代替 Rust；`editor/` 以假的 port 測試 |
 | 規格 | `sumi verify` | 測試以 `@behavior` 宣告實作的情境 |
@@ -319,6 +320,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | `script/` | `registry` | 領域 | 註冊的項目、API 版本 |
 | `script/` | `exchange` | 轉接 | 巨集與 App 來回的檔案 |
 | `script/` | `interpreter` | 轉接 | mruby 與 prelude |
+| `script/` | `output` | 轉接 | 腳本輸出的檔案 |
 | `script/` | `subcommand` | 介面 | `script` 子行程的入口 |
 | — | `steps` | 應用 | Step、`Mode`、`ModeRun`、轉成語音 |
 | — | `timing` | 應用 | Phase 計時 |

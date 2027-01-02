@@ -1,7 +1,9 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fmt::Write;
+use std::fmt::Write as _;
+use std::io::Write;
 
-use beni::Mrb;
+use beni::{Mrb, Object};
 
 use super::exchange::{MacroAnswer, MacroRequest};
 use super::registry::{Registration, ScriptFailure};
@@ -9,19 +11,31 @@ use super::snapshot::{ExportOptions, Snapshot};
 
 const PRELUDE: &str = include_str!("prelude.rb");
 
+/// Where a Script prints, held as the interpreter's user data.
+type OutputWriter = RefCell<Box<dyn Write + Send>>;
+
 /// One Script loaded into an mruby interpreter of its own, after the script API's prelude.
 pub struct ScriptInterpreter {
     mrb: Mrb,
 }
 
 impl ScriptInterpreter {
-    /// Loads `source`, running its top level, which registers what it offers.
-    pub fn load(source: &str) -> Result<ScriptInterpreter, ScriptFailure> {
-        let mrb = Mrb::open().map_err(|error| ScriptFailure::Raised {
+    /// Loads `source`, running its top level, which registers what it offers. What the Script
+    /// prints, now and whenever it runs, is written to `output`.
+    pub fn load(
+        source: &str,
+        output: impl Write + Send + 'static,
+    ) -> Result<ScriptInterpreter, ScriptFailure> {
+        let mut mrb = Mrb::open().map_err(|error| ScriptFailure::Raised {
             message: error.to_string(),
         })?;
+        let output: OutputWriter = RefCell::new(Box::new(output));
+        let _ = mrb.set_user_data(output);
         let interpreter = ScriptInterpreter { mrb };
         interpreter.eval::<beni::Value>(PRELUDE)?;
+        interpreter
+            .define_print()
+            .map_err(|error| interpreter.failure(error))?;
         interpreter.eval::<beni::Value>(source)?;
         Ok(interpreter)
     }
@@ -88,13 +102,38 @@ impl ScriptInterpreter {
             .transpose()
     }
 
-    fn eval<T: beni::TryConvert>(&self, source: &str) -> Result<T, ScriptFailure> {
-        self.mrb
-            .eval(source)
-            .map_err(|error| ScriptFailure::Raised {
-                message: error.message(&self.mrb),
-            })
+    /// Defines `Tsuzuri.__print`, which the prelude's `p` and `print` write through.
+    fn define_print(&self) -> Result<(), beni::Error> {
+        self.mrb.module_get(c"Tsuzuri")?.define_singleton_method(
+            &self.mrb,
+            c"__print",
+            beni::method!(print, 1),
+        )
     }
+
+    fn eval<T: beni::TryConvert>(&self, source: &str) -> Result<T, ScriptFailure> {
+        self.mrb.eval(source).map_err(|error| self.failure(error))
+    }
+
+    fn failure(&self, error: beni::Error) -> ScriptFailure {
+        ScriptFailure::Raised {
+            message: error.message(&self.mrb),
+        }
+    }
+}
+
+/// Writes `text` to the output of the Script running in `mrb`, raising in it when that fails.
+fn print(mrb: &Mrb, _tsuzuri: beni::Value, text: String) -> Result<(), beni::Error> {
+    let output = mrb
+        .user_data::<OutputWriter>()
+        .expect("loading a Script sets where it prints");
+    output
+        .borrow_mut()
+        .write_all(text.as_bytes())
+        .map_err(|error| {
+            let message = format!("cannot write what the Script prints: {error}");
+            beni::Error::new(mrb, mrb.exception_standard_error(), &message)
+        })
 }
 
 /// `text` as a single-quoted Ruby literal, where only `\` and `'` are escaped.
@@ -149,6 +188,8 @@ fn ruby_options(options: &ExportOptions) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
     use crate::language::Language;
     use crate::script::snapshot::SnapshotSegment;
@@ -171,8 +212,13 @@ mod tests {
         }
     }
 
+    /// The Script of `source`, whose output goes nowhere.
+    fn load(source: &str) -> Result<ScriptInterpreter, ScriptFailure> {
+        ScriptInterpreter::load(source, std::io::sink())
+    }
+
     fn failure_message(source: &str) -> String {
-        match ScriptInterpreter::load(source) {
+        match load(source) {
             Err(ScriptFailure::Raised { message }) => message,
             other => panic!("loaded: {:?}", other.map(|_| ())),
         }
@@ -181,7 +227,7 @@ mod tests {
     // @behavior SR-009
     #[test]
     fn offers_what_a_script_registers() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.macro :merge_runs, label: "合併連續發言" do |context| end
             Tsuzuri.format :tsv_numbered, label: "TSV", extension: "tsv" do |snapshot, options| "" end
@@ -208,7 +254,7 @@ mod tests {
     // @behavior SR-010
     #[test]
     fn writes_the_text_an_export_format_makes() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.format :numbered do |snapshot, options|
               snapshot.segments.each_with_index.map do |segment, index|
@@ -231,7 +277,7 @@ mod tests {
 
     #[test]
     fn hands_an_export_format_the_export_options() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.format :options do |snapshot, options|
               "#{options[:speakers]} #{options[:blank_lines]} #{options[:speaker_names]['Speaker 1']}"
@@ -261,7 +307,7 @@ mod tests {
     // @behavior SR-011
     #[test]
     fn stops_a_macro_at_the_segments_its_edit_returns() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.macro :merge_runs do |context|
               context.edit do |snapshot|
@@ -301,7 +347,7 @@ mod tests {
     // @behavior SR-052
     #[test]
     fn hands_the_next_edit_what_the_one_before_left() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             r##"
             Tsuzuri.macro :twice do |context|
               context.edit(&:segments)
@@ -330,8 +376,7 @@ mod tests {
     /// What the Macro of `block` asks for, or how it ends, once its first request is refused.
     fn after_refusal(block: &str) -> Result<Option<MacroRequest>, ScriptFailure> {
         let interpreter =
-            ScriptInterpreter::load(&format!("Tsuzuri.macro(:refused) {{ |context| {block} }}"))
-                .unwrap();
+            load(&format!("Tsuzuri.macro(:refused) {{ |context| {block} }}")).unwrap();
         interpreter
             .start_macro("refused", &snapshot(vec![]))
             .unwrap();
@@ -363,7 +408,7 @@ mod tests {
 
     #[test]
     fn stops_a_macro_within_a_loop() {
-        let interpreter = ScriptInterpreter::load(
+        let interpreter = load(
             "Tsuzuri.macro(:each) { |context| 2.times { [1].each { context.edit(&:segments) } } }",
         )
         .unwrap();
@@ -381,10 +426,9 @@ mod tests {
 
     #[test]
     fn refuses_a_call_from_a_fiber_of_the_scripts_own() {
-        let interpreter = ScriptInterpreter::load(
-            "Tsuzuri.macro(:own) { |context| Fiber.new { context.edit(&:segments) }.resume }",
-        )
-        .unwrap();
+        let interpreter =
+            load("Tsuzuri.macro(:own) { |context| Fiber.new { context.edit(&:segments) }.resume }")
+                .unwrap();
 
         assert_eq!(
             interpreter.start_macro("own", &snapshot(vec![])),
@@ -396,9 +440,7 @@ mod tests {
 
     #[test]
     fn refuses_a_macro_that_yields_for_itself() {
-        let interpreter =
-            ScriptInterpreter::load("Tsuzuri.macro(:yields) { |context| Fiber.yield('mine') }")
-                .unwrap();
+        let interpreter = load("Tsuzuri.macro(:yields) { |context| Fiber.yield('mine') }").unwrap();
 
         assert!(interpreter
             .start_macro("yields", &snapshot(vec![]))
@@ -408,10 +450,9 @@ mod tests {
     // @behavior SR-012
     #[test]
     fn refuses_an_edit_returning_something_other_than_segments() {
-        let interpreter = ScriptInterpreter::load(
-            "Tsuzuri.macro :wrong do |context| context.edit { |snapshot| 'text' } end",
-        )
-        .unwrap();
+        let interpreter =
+            load("Tsuzuri.macro :wrong do |context| context.edit { |snapshot| 'text' } end")
+                .unwrap();
 
         assert_eq!(
             interpreter.start_macro("wrong", &snapshot(vec![])),
@@ -429,9 +470,7 @@ mod tests {
         ScriptInterpreter,
         Result<Option<MacroRequest>, ScriptFailure>,
     ) {
-        let interpreter =
-            ScriptInterpreter::load(&format!("Tsuzuri.macro(:translate) {{ |c| {body} }}"))
-                .unwrap();
+        let interpreter = load(&format!("Tsuzuri.macro(:translate) {{ |c| {body} }}")).unwrap();
         let request = interpreter.start_macro("translate", &translated_snapshot(&["J1", "J2"]));
         (interpreter, request)
     }
@@ -524,6 +563,68 @@ mod tests {
         assert!(message.contains("`fr`"), "{message}");
     }
 
+    /// Keeps what is written to it, for a test to read while a Script still holds it.
+    #[derive(Clone, Default)]
+    struct SharedOutput(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedOutput {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // @behavior SR-075
+    #[test]
+    fn prints_as_ruby_does_from_an_export_format() {
+        let output = SharedOutput::default();
+        let interpreter = ScriptInterpreter::load(
+            "Tsuzuri.format :print do |snapshot, options|
+               print 1, nil, '二'
+               [p, p('你好'), p(1, 2)].inspect
+             end",
+            output.clone(),
+        )
+        .unwrap();
+
+        let text = interpreter.format_text("print", &snapshot(vec![]), &ExportOptions::default());
+
+        let printed = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            (text, printed.as_str()),
+            (
+                Ok(r#"[nil, "你好", [1, 2]]"#.to_string()),
+                "1二\"你好\"\n1\n2\n"
+            )
+        );
+    }
+
+    #[test]
+    fn raises_when_it_cannot_print() {
+        struct FullDisk;
+        impl Write for FullDisk {
+            fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let Err(ScriptFailure::Raised { message }) = ScriptInterpreter::load("p 1", FullDisk)
+        else {
+            panic!("printed");
+        };
+
+        assert!(
+            message.starts_with("cannot write what the Script prints"),
+            "{message}"
+        );
+    }
+
     // @behavior SR-013
     #[test]
     fn names_the_error_a_script_raises() {
@@ -544,8 +645,7 @@ mod tests {
     #[test]
     fn asks_for_nothing_when_an_edit_leaves_the_segments() {
         let interpreter =
-            ScriptInterpreter::load("Tsuzuri.macro :none do |context| context.edit { nil } end")
-                .unwrap();
+            load("Tsuzuri.macro :none do |context| context.edit { nil } end").unwrap();
 
         assert_eq!(interpreter.start_macro("none", &snapshot(vec![])), Ok(None));
     }

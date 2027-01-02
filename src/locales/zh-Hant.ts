@@ -354,7 +354,7 @@ const zhHant: TranslationWithoutSingulars<typeof en> = {
     logs: "日誌",
     scripts: "腳本",
     scriptsHelp:
-      "這個資料夾裡的 Ruby 檔會加上巨集與匯出格式；載入失敗的腳本以紅字標出原因",
+      "這個資料夾裡的 Ruby 檔會加上巨集與匯出格式；載入失敗的腳本以紅字標出原因。腳本用 p 或 print 印出的內容，寫在專案資料夾的 .tsuzuri/logs",
     script: "腳本",
     scriptProvides: "提供",
     scriptRegistrations: "{{macros}} 個巨集、{{formats}} 個匯出格式",

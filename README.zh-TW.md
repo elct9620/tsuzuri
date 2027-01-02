@@ -172,6 +172,15 @@ Hugging Face 快取和其他 Hugging Face 工具共用，已經在裡面的檔�
 
 腳本讀到字幕的複本，回傳新的段落或文字，由 Tsuzuri 檢查後寫入，每次編輯算一步復原。巨集也能呼叫翻譯。腳本碰不到檔案與網路。腳本 API 見 [docs/design.md](docs/design.md) 第 14 章。
 
+### 腳本除錯
+
+腳本印出的內容寫進專案資料夾裡的檔案，每次執行都重新開始。
+
+```ruby
+# interview.rb
+p context.snapshot.segments.size   # .tsuzuri/logs/interview.rb.log 裡是 42
+```
+
 ## 參與開發
 
 建置、執行與測試的方式見 [CONTRIBUTING.zh-TW.md](CONTRIBUTING.zh-TW.md)。

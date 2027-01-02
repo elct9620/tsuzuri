@@ -252,3 +252,37 @@ fn shows_the_translation_a_macro_asks_for_as_it_is_made() {
         )
     );
 }
+
+// @behavior SR-110
+#[test]
+fn keeps_each_subtitle_once_before_a_macro_first_changes_it() {
+    let dir = TempDir::new("sr-macro-backup");
+    let current = greeting_project_in(&dir);
+    current
+        .edit(0, SegmentField::Text, "您好".to_string())
+        .unwrap();
+    current
+        .edit(0, SegmentField::Translation, "Hi".to_string())
+        .unwrap();
+    let kept_before = overwrite_backups(dir.path());
+    let subtitle = |file: &str| std::fs::read_to_string(dir.path().join(file)).unwrap();
+    let edited_subtitles = [subtitle("ep01.srt"), subtitle("ep01.en.srt")];
+
+    let (target, hold) = current.hold_for_macro(vec![]).unwrap();
+    for end_ms in [2_000, 3_000] {
+        current
+            .write_macro_edit(&target, &[returned_segment(0, end_ms, &MERGED)])
+            .unwrap();
+    }
+    drop(hold);
+
+    let kept_by_macro: Vec<String> = overwrite_backups(dir.path())
+        .into_iter()
+        .filter(|backup| !kept_before.contains(backup))
+        .map(|(_, content)| content)
+        .collect();
+    assert_eq!(
+        (kept_before.len(), kept_by_macro),
+        (2, edited_subtitles.to_vec())
+    );
+}

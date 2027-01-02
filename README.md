@@ -167,10 +167,11 @@ Ruby scripts add your own Macros and export formats, such as an interview transc
 |---|---|
 | [`merge_runs.rb`](examples/scripts/merge_runs.rb) | A Macro merging a Speaker's runs |
 | [`translate_sentences.rb`](examples/scripts/translate_sentences.rb) | A Macro joining cut sentences, then translating |
+| [`transcribe_interview.rb`](examples/scripts/transcribe_interview.rb) | A Macro from recording to translated subtitle |
 | [`tsv_numbered.rb`](examples/scripts/tsv_numbered.rb) | A TSV export numbering each Speaker's lines |
 | [`transcript.rb`](examples/scripts/transcript.rb) | A text export writing each Speaker's turn |
 
-A script reads a copy of the subtitles and returns new Segments or text, which Tsuzuri checks and writes, each edit as one undo step. A Macro can also start a translation. A script reaches no file or network. The script API is in [docs/design.md](docs/design.md) chapter 14.
+A script reads a copy of the subtitles and returns new Segments or text, which Tsuzuri checks and writes, each edit as one undo step. A Macro can also transcribe, tell Speakers apart and translate. A script reaches no file or network. The script API is in [docs/design.md](docs/design.md) chapter 14.
 
 ### Script debugging
 

@@ -424,7 +424,7 @@ impl Project {
 
     /// Keeps `subtitle` of the named Resource before a transcription or translation writes over
     /// it: what a change made elsewhere replaced first, then the file as it is, every time when
-    /// the Project Options ask for it and else once since the Project was opened.
+    /// the Project Options ask for it and else before its first change.
     pub(super) fn keep_before_mode_writes(
         &mut self,
         name: &str,
@@ -435,7 +435,7 @@ impl Project {
     }
 
     /// How a Mode keeps the subtitles it writes over: every time when the Project Options ask for
-    /// it, else once since the Project was opened.
+    /// it, else before its first change.
     pub(super) fn mode_backup_policy(&self) -> BackupPolicy {
         match self.options.is_overwrite_backed_up {
             true => BackupPolicy::EveryWrite,
@@ -443,8 +443,8 @@ impl Project {
         }
     }
 
-    /// Keeps `subtitle` as an Overwrite Backup before Tsuzuri first changes it since the Project
-    /// was opened.
+    /// Keeps `subtitle` as an Overwrite Backup before its first change, as
+    /// `BackupPolicy::FirstChange` counts it.
     pub(super) fn back_up_first_change(&mut self, subtitle: &Path) -> Result<(), Failure> {
         self.keep_before_write(subtitle, BackupPolicy::FirstChange)
     }
@@ -766,9 +766,11 @@ impl Project {
     }
 
     /// Writes `segments`, which a Script returned, over the Current Resource's original and each
-    /// of its translations, once they keep the rules of a Segment Change.
+    /// of its translations, once they keep the rules of a Segment Change; refused without an
+    /// original, as an edit starts no subtitle.
     pub(super) fn replace_segments(&mut self, segments: &[SnapshotSegment]) -> Result<(), Failure> {
         let name = self.current()?.name.clone();
+        self.resource(&name)?.original_path()?;
         let written = self
             .script_snapshot(&name, vec![])?
             .written_subtitles(segments)?;
@@ -966,31 +968,38 @@ impl Project {
         Ok(())
     }
 
-    /// The Current Resource's media file, the Language to transcribe it in, the subtitle to write
+    /// The named Resource's media file, the Language to transcribe it in, the subtitle to write
     /// and the Audio Window `request` covers, refused when that subtitle exists unless `request`
-    /// allows writing over it.
+    /// allows writing over it. A scope names Segments as the editor shows them, so only the Current
+    /// Resource has any to name.
     pub(super) fn transcription_target(
         &self,
+        name: &str,
         request: TranscriptionRequest,
     ) -> Result<TranscriptionTarget, Failure> {
-        let resource = self.resource(&self.current()?.name)?;
+        let resource = self.resource(name)?;
         let media = resource.media.clone().ok_or(Failure::NoMedia)?;
-        let window = request
-            .scope
-            .audio_window(&self.current()?.transcript.segments)
-            .map_err(|SegmentSpan { first, last }| Failure::Internal {
-                detail: format!("no Segments at {first}..={last}"),
-            })?;
+        let shown_segments = match self.is_current(name) {
+            true => &self.current()?.transcript.segments[..],
+            false => &[],
+        };
+        let window =
+            request
+                .scope
+                .audio_window(shown_segments)
+                .map_err(|SegmentSpan { first, last }| Failure::Internal {
+                    detail: format!("no Segments at {first}..={last}"),
+                })?;
         let subtitle = match &resource.subtitle {
             Some(path) if !request.is_overwrite_allowed => {
                 return Err(Failure::SubtitleExists { path: path.clone() })
             }
             Some(path) => path.clone(),
-            None => self.export_path(WrittenText::Original, ExportKind::Srt)?,
+            None => self.directory.join(files::file_name(name, [])),
         };
         Ok(TranscriptionTarget {
             directory: self.directory.clone(),
-            name: self.current()?.name.clone(),
+            name: name.to_string(),
             media,
             subtitle,
             language: self.language,
@@ -1000,16 +1009,15 @@ impl Project {
         })
     }
 
-    /// The Current Resource's media file and the original subtitle a diarization gives Speakers
-    /// to, refused without either.
-    pub(super) fn diarization_target(&self) -> Result<DiarizationTarget, Failure> {
-        let name = self.current()?.name.clone();
-        let resource = self.resource(&name)?;
+    /// The named Resource's media file and the original subtitle a diarization gives Speakers to,
+    /// refused without either.
+    pub(super) fn diarization_target(&self, name: &str) -> Result<DiarizationTarget, Failure> {
+        let resource = self.resource(name)?;
         let media = resource.media.clone().ok_or(Failure::NoMedia)?;
-        let subtitle = resource.subtitle.clone().ok_or(Failure::NoSubtitle)?;
+        let subtitle = resource.original_path()?.to_path_buf();
         Ok(DiarizationTarget {
             directory: self.directory.clone(),
-            name,
+            name: name.to_string(),
             media,
             subtitle,
         })

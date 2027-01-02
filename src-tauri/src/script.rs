@@ -10,12 +10,15 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
 use tauri_specta::Event;
 
+use crate::diarization::turns::SpeakerTurn;
+use crate::diarization::{DiarizationTools, DiarizeMode};
 use crate::failure::Failure;
 use crate::language::Language;
 use crate::progress::{enter, Progress};
 use crate::project::{CurrentProject, MacroTarget, ResourceHold};
 use crate::steps::{run_step, Mode, ModeRun, RunningStep, Steps, WorkDir, SCRIPT_STEP};
 use crate::timing::{Phase, Phases};
+use crate::transcription::{TranscribeMode, TranscriptionTools};
 use crate::translation::{TranslationOptions, TranslationPlan, TranslationScope, TranslationTools};
 use exchange::{MacroAnswer, MacroExchange, MacroRequest, ANSWER_LINE};
 use registry::{ApiVersion, Registration, ScriptFailure};
@@ -260,10 +263,47 @@ pub struct MacroMode<'a> {
     pub work: &'a Path,
     /// Where the Script prints, which outlives `work`.
     pub output: &'a Path,
+    pub transcription: &'a TranscriptionTools<'a>,
+    pub diarization: &'a DiarizationTools<'a>,
     pub translation: &'a TranslationTools<'a>,
 }
 
 impl MacroMode<'_> {
+    /// Transcribes the Resource of `target` under the hold the Macro already has, answering the
+    /// Snapshot of what was written, with no Segment checked, as those checked are gone.
+    async fn transcribe<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &MacroTarget,
+    ) -> Result<Snapshot, Failure> {
+        let work = self.work.join(TranscribeMode::NAME);
+        self.transcription
+            .transcribe(run, project, target, &work)
+            .await
+            .inspect_err(|_| end_progress(run, project))?;
+        project.macro_snapshot(target, vec![])
+    }
+
+    /// Diarizes the Resource of `target` under the hold the Macro already has, answering the Snapshot
+    /// of what was written, with those at `checked_segments` still checked, as a diarization moves
+    /// no Segment, and the Speaker Turns heard.
+    async fn diarize<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &MacroTarget,
+        checked_segments: &[usize],
+    ) -> Result<(Snapshot, Vec<SpeakerTurn>), Failure> {
+        let work = self.work.join(DiarizeMode::NAME);
+        let diarization = self
+            .diarization
+            .diarize(run, project, target, &work)
+            .await?;
+        let snapshot = project.macro_snapshot(target, checked_segments.to_vec())?;
+        Ok((snapshot, diarization.turns))
+    }
+
     /// Translates the Resource of `target` into `to`, or only its Segments at `segments` again,
     /// under the hold the Macro already has, answering the Snapshot of what was written, with
     /// those at `checked_segments` still checked, as a translation moves no Segment.
@@ -284,17 +324,18 @@ impl MacroMode<'_> {
             scope: segments.map_or(TranslationScope::Whole, TranslationScope::of_segments),
         };
         let source = project.macro_translation_source(target, to, plan.scope.indexes())?;
-        let result = self
-            .translation
+        self.translation
             .translate(run, project, source, &plan)
-            .await;
-        if let Err(failure) = result {
-            project.end_progress();
-            run.ports().announce_project();
-            return Err(failure);
-        }
+            .await
+            .inspect_err(|_| end_progress(run, project))?;
         project.macro_snapshot(target, checked_segments.to_vec())
     }
+}
+
+/// Shows the Resource as its files hold it again, once a task a Macro asked for failed partway.
+fn end_progress(run: &ModeRun<'_, impl Progress + Steps>, project: &CurrentProject) {
+    project.end_progress();
+    run.ports().announce_project();
 }
 
 impl Mode for MacroMode<'_> {
@@ -331,8 +372,23 @@ impl Mode for MacroMode<'_> {
             .map_err(script_failure)?
             .is_some()
         {
+            let mut speaker_turns = None;
             let outcome = match exchange.request()? {
                 MacroRequest::Edit { segments } => project.write_macro_edit(&target, &segments),
+                MacroRequest::Transcribe => {
+                    let result = self.transcribe(run, project, &target).await;
+                    enter(ports, &mut phases, Phase::Script);
+                    result
+                }
+                MacroRequest::Diarize => {
+                    let checked_segments = &snapshot.checked_segments;
+                    let result = self.diarize(run, project, &target, checked_segments).await;
+                    enter(ports, &mut phases, Phase::Script);
+                    result.map(|(written_snapshot, turns)| {
+                        speaker_turns = Some(turns);
+                        written_snapshot
+                    })
+                }
                 MacroRequest::Translate { to, segments } => {
                     let checked_segments = &snapshot.checked_segments;
                     let result = self
@@ -366,6 +422,7 @@ impl Mode for MacroMode<'_> {
             exchange.write_answer(&MacroAnswer {
                 snapshot: snapshot.clone(),
                 refusal,
+                speaker_turns,
             })?;
             step.write_line(ANSWER_LINE)?;
         }
@@ -449,25 +506,28 @@ fn internal_failure(error: serde_json::Error) -> Failure {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, LazyLock};
 
     use tokio::sync::mpsc::{channel, Receiver, Sender};
 
     use super::*;
     use crate::model_source::ModelSource;
-    use crate::project::RunningMode;
+    use crate::project::{ProjectOptions, RunningMode};
     use crate::segment_change::SegmentChange;
     use crate::steps::{ModeLock, StepEvent};
-    use crate::test_support::{directory_of, project_in, Response, TempDir};
-    use crate::toolchain::{Choices, ModelSettings, ModelSlot, Resolver, LLAMA};
+    use crate::test_support::{
+        backups, directory_of, overwrite_backups, project_in, Response, TempDir,
+    };
+    use crate::toolchain::{Choices, ModelSettings, ModelSlot, Resolver, FFMPEG, LLAMA, WHISPER};
     use crate::transcript::Transcript;
+    use crate::transcription::settings::TranscriptionSettings;
     use crate::translation::fake_llama::{echo_lines, translations, FakeLlama, Replies};
     use crate::translation::{ResidentLlama, TranslationSettings};
 
     /// Runs each script Step in this process, as the app's child would, so a test needs no
     /// built executable; one asked to hang never ends until stopped, nor does a llama-server, which
-    /// a fake answers for.
+    /// a fake answers for. The other Components do as `components` says.
     #[derive(Default)]
     struct InProcessSteps {
         started: AtomicUsize,
@@ -476,17 +536,87 @@ mod tests {
         stopped: AtomicUsize,
         is_hanging: bool,
         hanging: Mutex<Vec<Sender<StepEvent>>>,
+        components: FakeComponents,
+    }
+
+    /// What the Components a Macro's tasks run do in place of the real ones.
+    #[derive(Clone, Default)]
+    struct FakeComponents {
+        /// The SRT whisper-cli writes; it fails without one.
+        transcription: Option<String>,
+        /// The Speaker Turns the diarize Step writes; it fails without them.
+        turns: Option<Vec<SpeakerTurn>>,
+        /// Whether whisper-cli, once it has written its first Segment to its output, and the diarize
+        /// Step wait before they end.
+        is_held: Arc<AtomicBool>,
+        /// Each of them started, by its name, among what the llama-server was asked.
+        log: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeComponents {
+        /// Does what the Component `name` started with `args` would, answering its exit code, or
+        /// none for one it does not stand in for.
+        fn run(&self, name: &str, args: &[String], events: &Sender<StepEvent>) -> Option<i32> {
+            self.log.lock().unwrap().push(name.to_string());
+            match name {
+                "ffmpeg" => {
+                    std::fs::write(args.last().unwrap(), [0; 44]).unwrap();
+                    Some(0)
+                }
+                "whisper-cli" => Some(self.transcribe(args, events)),
+                "tsuzuri" => Some(self.diarize(args, events)),
+                _ => None,
+            }
+        }
+
+        fn wait_while_held(&self, events: &Sender<StepEvent>) {
+            while self.is_held.load(Ordering::SeqCst) && !events.is_closed() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn diarize(&self, args: &[String], events: &Sender<StepEvent>) -> i32 {
+            self.wait_while_held(events);
+            let Some(turns) = &self.turns else {
+                let _ = events.blocking_send(StepEvent::Stderr("not a model".to_string()));
+                return 1;
+            };
+            std::fs::write(&args[3], serde_json::to_vec(turns).unwrap()).unwrap();
+            0
+        }
+
+        fn transcribe(&self, args: &[String], events: &Sender<StepEvent>) -> i32 {
+            let first_line = "[00:00:00.000 --> 00:00:01.000]  First".to_string();
+            let _ = events.blocking_send(StepEvent::Stdout(first_line));
+            self.wait_while_held(events);
+            let Some(srt) = &self.transcription else {
+                let _ = events.blocking_send(StepEvent::Stderr("no speech".to_string()));
+                return 1;
+            };
+            let at = args.iter().position(|arg| arg == "-of").unwrap();
+            std::fs::write(format!("{}.srt", args[at + 1]), srt).unwrap();
+            0
+        }
     }
 
     impl Steps for InProcessSteps {
         fn start(
             &self,
-            _program: &Path,
+            program: &Path,
             args: &[String],
         ) -> Result<(Receiver<StepEvent>, u32), String> {
             let (events, receiver) = channel(16);
             if args.first().map(String::as_str) != Some(SCRIPT_ARGUMENT) {
-                self.hanging.lock().unwrap().push(events);
+                let name = program.file_name().unwrap().to_string_lossy().into_owned();
+                if name == "llama-server" {
+                    self.hanging.lock().unwrap().push(events);
+                    return Ok((receiver, u32::MAX));
+                }
+                let (components, args) = (self.components.clone(), args.to_vec());
+                std::thread::spawn(move || {
+                    let code = components.run(&name, &args, &events);
+                    let _ = events.blocking_send(StepEvent::Exit(code));
+                });
                 return Ok((receiver, u32::MAX));
             }
             self.started.fetch_add(1, Ordering::SeqCst);
@@ -745,19 +875,45 @@ mod tests {
         (dir, current, script)
     }
 
+    static NO_RESIDENT: LazyLock<ResidentLlama> = LazyLock::new(ResidentLlama::default);
+
+    /// Finds the Components of `choices`, and no other.
+    fn resolver_of(choices: Choices) -> Resolver {
+        Resolver {
+            bundled_dir: PathBuf::new(),
+            choices,
+            search_dirs: vec![],
+        }
+    }
+
+    /// What a Macro that transcribes nothing is given.
+    fn no_transcription_tools() -> TranscriptionTools<'static> {
+        TranscriptionTools {
+            resolver: resolver_of(Choices::default()),
+            model_settings: ModelSettings::default(),
+            settings: TranscriptionSettings::default(),
+            resident: &NO_RESIDENT,
+        }
+    }
+
+    /// What a Macro that diarizes nothing is given.
+    fn no_diarization_tools() -> DiarizationTools<'static> {
+        DiarizationTools {
+            resolver: resolver_of(Choices::default()),
+            model_settings: ModelSettings::default(),
+            diarizer: PathBuf::from("tsuzuri"),
+            resident: &NO_RESIDENT,
+        }
+    }
+
     /// What a Macro that translates nothing is given.
     fn no_translation_tools() -> TranslationTools<'static> {
-        static RESIDENT: LazyLock<ResidentLlama> = LazyLock::new(ResidentLlama::default);
         TranslationTools {
-            resolver: Resolver {
-                bundled_dir: PathBuf::new(),
-                choices: Choices::default(),
-                search_dirs: vec![],
-            },
+            resolver: resolver_of(Choices::default()),
             model_settings: ModelSettings::default(),
             settings: TranslationSettings::default(),
             preset_dir: PathBuf::new(),
-            resident: &RESIDENT,
+            resident: &NO_RESIDENT,
             ready_timeout: Duration::from_secs(5),
         }
     }
@@ -789,6 +945,8 @@ mod tests {
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
+            transcription: &no_transcription_tools(),
+            diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
         };
 
@@ -831,6 +989,8 @@ mod tests {
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
+            transcription: &no_transcription_tools(),
+            diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
         };
         crate::steps::run_mode(
@@ -889,6 +1049,65 @@ mod tests {
         }
 
         assert_eq!(steps, [0, 1, 2]);
+    }
+
+    // @behavior SR-111
+    #[tokio::test]
+    async fn keeps_no_backup_for_a_macro_that_changes_nothing() {
+        let (dir, current, _script) = macro_fixture("sr-macro-reads");
+
+        run_edits(
+            &dir,
+            &current,
+            "Tsuzuri.macro(:edit) { |c| c.snapshot.segments.size; c.edit { |s| nil } }",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(backups(dir.path()), []);
+    }
+
+    // @behavior SR-088
+    #[tokio::test]
+    async fn starts_a_macro_on_a_resource_without_a_subtitle() {
+        let dir = directory_of("sr-macro-media", &[("ep01.mp4", "media")]);
+
+        let result = run_edits(
+            &dir,
+            &project_in(&dir),
+            "Tsuzuri.macro(:edit) { |c| raise c.snapshot.segments.inspect }",
+        )
+        .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "edit.rb:1: []".to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+    }
+
+    // @behavior SR-089
+    #[tokio::test]
+    async fn refuses_to_edit_or_translate_without_a_subtitle() {
+        let dir = directory_of("sr-macro-no-subtitle", &[("ep01.mp4", "media")]);
+        let current = project_in(&dir);
+        let segment = "Tsuzuri::Segment.new(start_ms: 0, end_ms: 9, speaker: nil, texts: {})";
+        let run_macro = |body: String| {
+            let source = format!("Tsuzuri.macro(:edit) {{ |c| {body} }}");
+            let (dir, current) = (&dir, &current);
+            async move { run_edits(dir, current, &source).await }
+        };
+
+        let results = [
+            run_macro(format!("c.edit {{ [{segment}] }}")).await,
+            run_macro("c.translate(to: 'ja')".to_string()).await,
+        ];
+
+        assert_eq!(
+            results,
+            [Err(Failure::NoSubtitle), Err(Failure::NoSubtitle)]
+        );
+        assert!(!dir.path().join("ep01.srt").exists());
+        assert!(!dir.path().join("ep01.ja.srt").exists());
     }
 
     /// An edit that ends its first Segment before it starts, which is refused.
@@ -967,6 +1186,8 @@ mod tests {
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
+            transcription: &no_transcription_tools(),
+            diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
         };
         let cancel_once_written = async {
@@ -999,40 +1220,67 @@ mod tests {
     const TWO_CUES_IN_JAPANESE: &str = "1\n00:00:00,000 --> 00:00:01,000\nJA1\n\n\
         2\n00:00:01,000 --> 00:00:02,000\nJA2\n";
 
-    /// A Project of `ep01`, two Segments of one Speaker already translated into Japanese, and `ep02`,
-    /// with a llama-server answering through its replies.
-    struct TranslatingMacro {
+    /// A Project a Macro runs tasks on, with a llama-server answering through its replies and the
+    /// other Components doing as `components` says; unless it is given other files, one of `ep01`,
+    /// two Segments of one Speaker already translated into Japanese, and `ep02`.
+    struct TaskMacro {
         dir: TempDir,
         current: CurrentProject,
         llama: FakeLlama,
+        components: FakeComponents,
+        translation_settings: TranslationSettings,
         resident: ResidentLlama,
         lock: ModeLock,
     }
 
-    impl TranslatingMacro {
-        fn new(name: &str, replies: Replies) -> TranslatingMacro {
+    impl TaskMacro {
+        fn new(name: &str, replies: Replies) -> TaskMacro {
             let subtitles = [
                 ("ep01.srt", TWO_CUES),
                 ("ep01.ja.srt", TWO_CUES_IN_JAPANESE),
                 ("ep02.srt", TWO_CUES),
             ];
-            TranslatingMacro::with_subtitles(name, &subtitles, replies)
+            TaskMacro::with_files(name, &subtitles, replies)
         }
 
-        fn with_subtitles(
-            name: &str,
-            subtitles: &[(&str, &str)],
-            replies: Replies,
-        ) -> TranslatingMacro {
-            let dir = directory_of(name, subtitles);
+        fn with_files(name: &str, files: &[(&str, &str)], replies: Replies) -> TaskMacro {
+            let dir = directory_of(name, files);
             let llama = FakeLlama::serve(replies);
-            TranslatingMacro {
+            TaskMacro {
                 current: project_in(&dir),
                 resident: ResidentLlama::with_port(llama.port()),
+                components: FakeComponents {
+                    log: Arc::clone(&llama.log),
+                    ..FakeComponents::default()
+                },
+                translation_settings: TranslationSettings::default(),
                 llama,
                 dir,
                 lock: ModeLock::default(),
             }
+        }
+
+        /// A Project of `ep01`, a media file with the subtitle `srt` when there is one, and
+        /// `ep02`, whose media whisper-cli hears `transcription` in.
+        fn of_media(name: &str, srt: Option<&str>, transcription: Option<&str>) -> TaskMacro {
+            let replies = Replies::default();
+            TaskMacro::of_media_translated(name, srt, transcription, replies)
+        }
+
+        /// As `of_media` makes, with a llama-server answering through `replies`.
+        fn of_media_translated(
+            name: &str,
+            srt: Option<&str>,
+            transcription: Option<&str>,
+            replies: Replies,
+        ) -> TaskMacro {
+            let files: Vec<(&str, &str)> = [("ep01.mp4", "media"), ("ep02.mp4", "media")]
+                .into_iter()
+                .chain(srt.map(|srt| ("ep01.srt", srt)))
+                .collect();
+            let mut fixture = TaskMacro::with_files(name, &files, replies);
+            fixture.components.transcription = transcription.map(str::to_string);
+            fixture
         }
 
         /// Runs `body`, taking `c`, as a Macro, beside `meanwhile`.
@@ -1041,7 +1289,7 @@ mod tests {
             body: &str,
             meanwhile: impl std::future::Future<Output = ()>,
         ) -> Result<(), Failure> {
-            let script = self.dir.path().join("translate.rb");
+            let script = self.dir.path().join("task.rb");
             std::fs::write(&script, format!("Tsuzuri.macro(:edit) {{ |c| {body} }}")).unwrap();
             self.run_script_beside(&script, "edit", meanwhile).await
         }
@@ -1054,24 +1302,41 @@ mod tests {
             meanwhile: impl std::future::Future<Output = ()>,
         ) -> Result<(), Failure> {
             let mut choices = Choices::default();
-            choices.choose(LLAMA, self.dir.file("llama-server"));
+            for (name, program) in [
+                (LLAMA, "llama-server"),
+                (FFMPEG, "ffmpeg"),
+                (WHISPER, "whisper-cli"),
+            ] {
+                choices.choose(name, self.dir.file(program));
+            }
             let mut model_settings = ModelSettings::default();
-            model_settings.choose(
-                ModelSlot::Translation,
-                ModelSource::File {
-                    path: self.dir.file("qwen3-4b.gguf"),
-                },
-            );
-            let no_tools = no_translation_tools();
-            let tools = TranslationTools {
-                resolver: Resolver {
-                    choices,
-                    ..no_tools.resolver
-                },
+            for (slot, file) in [
+                (ModelSlot::Translation, "qwen3-4b.gguf"),
+                (ModelSlot::Transcription, "breeze.bin"),
+                (ModelSlot::Diarization, "diarization.gguf"),
+            ] {
+                let path = self.dir.file(file);
+                model_settings.choose(slot, ModelSource::File { path });
+            }
+            let transcription = TranscriptionTools {
+                resolver: resolver_of(choices.clone()),
+                model_settings: model_settings.clone(),
+                resident: &self.resident,
+                ..no_transcription_tools()
+            };
+            let diarization = DiarizationTools {
+                resolver: resolver_of(choices.clone()),
+                model_settings: model_settings.clone(),
+                resident: &self.resident,
+                ..no_diarization_tools()
+            };
+            let translation = TranslationTools {
+                resolver: resolver_of(choices),
                 model_settings,
+                settings: self.translation_settings,
                 preset_dir: self.dir.path().join("preset"),
                 resident: &self.resident,
-                ..no_tools
+                ..no_translation_tools()
             };
             let mode = MacroMode {
                 tsuzuri: Path::new("tsuzuri"),
@@ -1080,9 +1345,15 @@ mod tests {
                 checked_segments: vec![1],
                 work: &self.dir.path().join("work"),
                 output: &self.dir.path().join("script.log"),
-                translation: &tools,
+                transcription: &transcription,
+                diarization: &diarization,
+                translation: &translation,
             };
-            let run = self.lock.begin(InProcessSteps::default()).await;
+            let steps = InProcessSteps {
+                components: self.components.clone(),
+                ..InProcessSteps::default()
+            };
+            let run = self.lock.begin(steps).await;
             let phases = Phases::start("macro", Phase::Preparation);
             let (result, ()) = tokio::join!(
                 crate::steps::run_mode(&mode, &run, &self.current, phases),
@@ -1096,9 +1367,21 @@ mod tests {
         }
 
         async fn wait_for_a_request(&self) {
-            while !self.has_logged("chat") {
+            self.wait_for("chat").await;
+        }
+
+        /// Waits until the llama-server was asked for `entry`, or the Component of that name started.
+        async fn wait_for(&self, entry: &str) {
+            while !self.has_logged(entry) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
+        }
+
+        /// Checks that both entries were logged, `first` before `second`.
+        fn assert_logged_before(&self, first: &str, second: &str) {
+            let log = self.llama.log.lock().unwrap();
+            let position = |entry: &str| log.iter().position(|line| line == entry).unwrap();
+            assert!(position(first) < position(second), "{log:?}");
         }
 
         fn has_logged(&self, entry: &str) -> bool {
@@ -1108,6 +1391,28 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|line| line == entry)
+        }
+
+        /// Waits until the first Segment of a transcription is shown.
+        async fn wait_for_a_segment(&self) {
+            while self.shown_texts() != ["First"] {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+
+        /// The texts of the Segments the editor shows.
+        fn shown_texts(&self) -> Vec<String> {
+            let view = self.current.view().unwrap();
+            let segments = view.segments().iter();
+            segments.map(|segment| segment.text.clone()).collect()
+        }
+
+        /// The Speakers the subtitle of `ep01` gives its Segments.
+        fn speakers(&self) -> Vec<String> {
+            cues_of(&self.dir.path().join("ep01.srt"))
+                .into_iter()
+                .map(|(_, _, speaker, _)| speaker.unwrap_or_default())
+                .collect()
         }
 
         /// The texts of the subtitle `name`.
@@ -1125,7 +1430,7 @@ mod tests {
     // @behavior SR-059
     #[tokio::test]
     async fn translates_what_the_edit_before_wrote() {
-        let fixture = TranslatingMacro::new("sr-translate", Replies::default());
+        let fixture = TaskMacro::new("sr-translate", Replies::default());
 
         fixture
             .run(&format!("{MERGE}; c.translate(to: 'ja')"))
@@ -1143,7 +1448,7 @@ mod tests {
     // @behavior SR-060
     #[tokio::test]
     async fn translates_only_the_segments_a_macro_names() {
-        let fixture = TranslatingMacro::new("sr-translate-segments", Replies::default());
+        let fixture = TaskMacro::new("sr-translate-segments", Replies::default());
 
         fixture
             .run("c.translate(to: 'ja', segments: [1])")
@@ -1156,14 +1461,14 @@ mod tests {
     // @behavior SR-067
     #[tokio::test]
     async fn keeps_the_checked_segments_through_a_translation() {
-        let fixture = TranslatingMacro::new("sr-translate-checked", Replies::default());
+        let fixture = TaskMacro::new("sr-translate-checked", Replies::default());
 
         let result = fixture
             .run("c.translate(to: 'ja', segments: c.snapshot.checked); raise c.snapshot.checked.inspect")
             .await;
 
         let raised = ScriptFailure::Raised {
-            message: "translate.rb:1: [1]".to_string(),
+            message: "task.rb:1: [1]".to_string(),
         };
         assert_eq!(result, Err(raised.into()));
         assert_eq!(fixture.texts("ep01.ja.srt"), ["JA1", "EN:世界"]);
@@ -1172,7 +1477,7 @@ mod tests {
     // @behavior SR-063
     #[tokio::test]
     async fn raises_a_translation_that_failed_and_shows_none_of_it() {
-        let fixture = TranslatingMacro::new(
+        let fixture = TaskMacro::new(
             "sr-translate-fails",
             Replies {
                 translation: Box::new(|_| Response {
@@ -1188,7 +1493,7 @@ mod tests {
             .await;
 
         let raised = ScriptFailure::Raised {
-            message: "translate.rb:1: llama-request".to_string(),
+            message: "task.rb:1: llama-request".to_string(),
         };
         assert_eq!(result, Err(raised.into()));
         assert_eq!(fixture.texts("ep01.srt"), ["你好，世界"]);
@@ -1198,7 +1503,7 @@ mod tests {
     // @behavior SR-064
     #[tokio::test]
     async fn frees_the_model_when_a_macro_is_cancelled_while_it_translates() {
-        let fixture = TranslatingMacro::new("sr-translate-cancel", slow_replies());
+        let fixture = TaskMacro::new("sr-translate-cancel", slow_replies());
 
         let result = fixture
             .run_beside(&format!("{MERGE}; c.translate(to: 'ja')"), async {
@@ -1226,7 +1531,7 @@ mod tests {
     // @behavior SR-065
     #[tokio::test]
     async fn translates_the_resource_a_macro_started_on_once_another_is_selected() {
-        let fixture = TranslatingMacro::new("sr-translate-switch", slow_replies());
+        let fixture = TaskMacro::new("sr-translate-switch", slow_replies());
 
         let result = fixture
             .run_beside("c.translate(to: 'ja'); c.edit(&:segments)", async {
@@ -1242,6 +1547,282 @@ mod tests {
             Some("ep02")
         );
         assert!(!fixture.dir.path().join("ep02.ja.srt").exists());
+    }
+
+    const TWO_LINES: &str = "1\n00:00:00,000 --> 00:00:01,000\n大家好\n\n\
+        2\n00:00:01,000 --> 00:00:02,000\n今天天氣很好\n";
+
+    // @behavior SR-091
+    #[tokio::test]
+    async fn transcribes_a_resource_without_a_subtitle() {
+        let fixture = TaskMacro::of_media("sr-transcribe", None, Some(TWO_LINES));
+
+        let result = fixture
+            .run("written = c.transcribe; raise [written, c.snapshot.segments.size].inspect")
+            .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "task.rb:1: [[0, 1], 2]".to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+        assert_eq!(fixture.texts("ep01.srt"), ["大家好", "今天天氣很好"]);
+    }
+
+    // @behavior SR-092
+    #[tokio::test]
+    async fn transcribes_over_the_subtitle_there_is_as_one_step() {
+        let fixture = TaskMacro::of_media("sr-transcribe-over", Some(TWO_CUES), Some(TWO_LINES));
+
+        fixture
+            .run("c.transcribe; c.edit { |s| s.segments.take(1) }")
+            .await
+            .unwrap();
+        let mut texts = vec![fixture.texts("ep01.srt")];
+        for _ in 0..2 {
+            fixture.current.undo().unwrap();
+            texts.push(fixture.texts("ep01.srt"));
+        }
+
+        assert_eq!(
+            texts,
+            [
+                vec!["大家好"],
+                vec!["大家好", "今天天氣很好"],
+                vec!["你好", "世界"]
+            ]
+        );
+    }
+
+    // @behavior SR-112
+    #[tokio::test]
+    async fn keeps_one_backup_of_a_subtitle_a_macro_transcribes_over() {
+        for is_overwrite_backed_up in [false, true] {
+            let name = format!("sr-transcribe-backup-{is_overwrite_backed_up}");
+            let fixture = TaskMacro::of_media(&name, Some(TWO_CUES), Some(TWO_LINES));
+            let options = ProjectOptions {
+                is_overwrite_backed_up,
+                ..ProjectOptions::default()
+            };
+            fixture.current.set_options(options).unwrap();
+
+            fixture
+                .run("c.transcribe; c.edit { |s| s.segments.take(1) }")
+                .await
+                .unwrap();
+
+            let kept: Vec<String> = overwrite_backups(fixture.dir.path())
+                .into_iter()
+                .map(|(_, content)| content)
+                .collect();
+            assert_eq!(kept, [TWO_CUES]);
+        }
+    }
+
+    // @behavior SR-093
+    #[tokio::test]
+    async fn frees_the_translation_model_before_a_macro_transcribes() {
+        let mut fixture =
+            TaskMacro::of_media("sr-transcribe-room", Some(TWO_CUES), Some(TWO_LINES));
+        fixture.translation_settings.model_keep_seconds = 60;
+
+        fixture
+            .run("c.translate(to: 'ja'); c.transcribe")
+            .await
+            .unwrap();
+
+        fixture.assert_logged_before("unload", "ffmpeg");
+    }
+
+    // @behavior SR-094
+    #[tokio::test]
+    async fn transcribes_the_resource_a_macro_started_on_once_another_is_selected() {
+        let fixture = TaskMacro::of_media("sr-transcribe-switch", None, Some(TWO_LINES));
+        fixture.components.is_held.store(true, Ordering::SeqCst);
+
+        fixture
+            .run_beside("c.transcribe", async {
+                fixture.wait_for_a_segment().await;
+                fixture.current.select("ep02").unwrap();
+                fixture.components.is_held.store(false, Ordering::SeqCst);
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(fixture.texts("ep01.srt"), ["大家好", "今天天氣很好"]);
+        assert_eq!(
+            fixture.current.view().unwrap().current_resource(),
+            Some("ep02")
+        );
+        assert!(!fixture.dir.path().join("ep02.srt").exists());
+    }
+
+    // @behavior SR-095
+    #[tokio::test]
+    async fn raises_a_transcription_that_failed_and_shows_none_of_it() {
+        let fixture = TaskMacro::of_media("sr-transcribe-fails", Some(TWO_CUES), None);
+
+        let result = fixture
+            .run(&format!(
+                "{MERGE}; begin; c.transcribe; rescue Tsuzuri::Error => e; raise e.message; end"
+            ))
+            .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "task.rb:1: step-failed (step: transcribe, detail: no speech)".to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+        assert_eq!(fixture.texts("ep01.srt"), ["你好，世界"]);
+        assert_eq!(fixture.shown_texts(), ["你好，世界"]);
+    }
+
+    // @behavior SR-096
+    #[tokio::test]
+    async fn keeps_the_steps_before_a_macro_is_cancelled_while_it_transcribes() {
+        let fixture = TaskMacro::of_media("sr-transcribe-cancel", Some(TWO_CUES), Some(TWO_LINES));
+        fixture.components.is_held.store(true, Ordering::SeqCst);
+
+        let result = fixture
+            .run_beside(&format!("{MERGE}; c.transcribe"), async {
+                fixture.wait_for_a_segment().await;
+                fixture.lock.cancel();
+            })
+            .await;
+
+        assert_eq!(result, Err(Failure::ModeCancelled));
+        assert_eq!(fixture.texts("ep01.srt"), ["你好，世界"]);
+        assert_eq!(fixture.shown_texts(), ["你好，世界"]);
+    }
+
+    #[tokio::test]
+    async fn refuses_to_transcribe_without_a_media_file() {
+        let fixture = TaskMacro::new("sr-transcribe-no-media", Replies::default());
+
+        assert_eq!(fixture.run("c.transcribe").await, Err(Failure::NoMedia));
+    }
+
+    /// `ep01`, whose two Segments are both given to 阿福, and in which the diarize Step hears a second
+    /// Speaker from just before the first one stops.
+    fn interview(name: &str) -> TaskMacro {
+        let srt = TWO_CUES.replace("Speaker 1", "阿福");
+        let mut fixture = TaskMacro::of_media(name, Some(&srt), None);
+        let turn = |start_ms, end_ms, speaker| SpeakerTurn {
+            start_ms,
+            end_ms,
+            speaker,
+        };
+        fixture.components.turns = Some(vec![turn(0, 1_200, 0), turn(900, 2_000, 1)]);
+        fixture
+    }
+
+    // @behavior SR-099
+    #[tokio::test]
+    async fn answers_the_speaker_turns_a_diarization_hears() {
+        let fixture = interview("sr-diarize");
+
+        let result = fixture
+            .run(
+                "turns = c.diarize.map { |turn| [turn.start_ms, turn.end_ms, turn.speaker] }; \
+                 raise [turns, c.snapshot.segments.map(&:speaker)].inspect",
+            )
+            .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "task.rb:1: [[[0, 1200, \"Speaker 1\"], [900, 2000, \"Speaker 2\"]], \
+                      [\"Speaker 1\", \"Speaker 2\"]]"
+                .to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+    }
+
+    // @behavior SR-100
+    #[tokio::test]
+    async fn diarizes_over_the_speakers_there_are_as_one_step() {
+        let fixture = interview("sr-diarize-over");
+
+        fixture.run(&format!("c.diarize; {MERGE}")).await.unwrap();
+        fixture.current.undo().unwrap();
+        let diarized = fixture.speakers();
+        fixture.current.undo().unwrap();
+
+        assert_eq!(
+            [diarized, fixture.speakers()],
+            [["Speaker 1", "Speaker 2"], ["阿福", "阿福"]]
+        );
+    }
+
+    // @behavior SR-101
+    #[tokio::test]
+    async fn keeps_the_checked_segments_through_a_diarization() {
+        let fixture = interview("sr-diarize-checked");
+
+        let result = fixture
+            .run("c.diarize; raise c.snapshot.checked.inspect")
+            .await;
+
+        let raised = ScriptFailure::Raised {
+            message: "task.rb:1: [1]".to_string(),
+        };
+        assert_eq!(result, Err(raised.into()));
+    }
+
+    // @behavior SR-102
+    #[tokio::test]
+    async fn frees_the_translation_model_before_a_macro_diarizes() {
+        let mut fixture = interview("sr-diarize-room");
+        fixture.translation_settings.model_keep_seconds = 60;
+
+        fixture
+            .run("c.translate(to: 'ja'); c.diarize")
+            .await
+            .unwrap();
+
+        fixture.assert_logged_before("unload", "ffmpeg");
+    }
+
+    // @behavior SR-103
+    #[tokio::test]
+    async fn diarizes_the_resource_a_macro_started_on_once_another_is_selected() {
+        let fixture = interview("sr-diarize-switch");
+        fixture.components.is_held.store(true, Ordering::SeqCst);
+
+        fixture
+            .run_beside("c.diarize", async {
+                fixture.wait_for("tsuzuri").await;
+                fixture.current.select("ep02").unwrap();
+                fixture.components.is_held.store(false, Ordering::SeqCst);
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(fixture.speakers(), ["Speaker 1", "Speaker 2"]);
+        assert_eq!(
+            fixture.current.view().unwrap().current_resource(),
+            Some("ep02")
+        );
+    }
+
+    // @behavior SR-104
+    #[tokio::test]
+    async fn raises_why_a_diarization_failed() {
+        let mut fixture = interview("sr-diarize-fails");
+        fixture.components.turns = None;
+        let untranscribed = TaskMacro::of_media("sr-diarize-no-subtitle", None, Some(TWO_LINES));
+        let body = "begin; c.diarize; rescue Tsuzuri::Error => e; raise e.message; end";
+
+        let results = [fixture.run(body).await, untranscribed.run(body).await];
+
+        let raised = |reason: &str| {
+            let message = format!("task.rb:1: {reason}");
+            Err(Failure::from(ScriptFailure::Raised { message }))
+        };
+        assert_eq!(
+            results,
+            [
+                raised("step-failed (step: diarize, detail: not a model)"),
+                raised("no-subtitle")
+            ]
+        );
+        assert_eq!(fixture.speakers(), ["阿福", "阿福"]);
     }
 
     // @behavior SR-031
@@ -1320,6 +1901,8 @@ mod tests {
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
+            transcription: &no_transcription_tools(),
+            diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
         };
 
@@ -1356,6 +1939,8 @@ mod tests {
             checked_segments: vec![0],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
+            transcription: &no_transcription_tools(),
+            diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
         };
 
@@ -1388,6 +1973,8 @@ mod tests {
             checked_segments: vec![],
             work: &dir.path().join("work"),
             output: &dir.path().join("script.log"),
+            transcription: &no_transcription_tools(),
+            diarization: &no_diarization_tools(),
             translation: &no_translation_tools(),
         };
         crate::steps::run_mode(
@@ -1401,10 +1988,9 @@ mod tests {
         cues_of(&dir.path().join("ep01.srt"))
     }
 
-    /// The original and the English texts the example Macro translating sentences leaves of `srt`,
-    /// run with the second Segment checked.
-    async fn sentences_translated(name: &str, srt: &str) -> [Vec<String>; 2] {
-        let replies = Replies {
+    /// Replies translating every line as its number, as a text left in Chinese fails a check.
+    fn numbered_replies() -> Replies {
+        Replies {
             translation: Box::new(|(_, lines)| {
                 translations(
                     lines
@@ -1414,8 +2000,13 @@ mod tests {
                 )
             }),
             ..Replies::default()
-        };
-        let fixture = TranslatingMacro::with_subtitles(name, &[("ep01.srt", srt)], replies);
+        }
+    }
+
+    /// The original and the English texts the example Macro translating sentences leaves of `srt`,
+    /// run with the second Segment checked.
+    async fn sentences_translated(name: &str, srt: &str) -> [Vec<String>; 2] {
+        let fixture = TaskMacro::with_files(name, &[("ep01.srt", srt)], numbered_replies());
         fixture
             .run_script_beside(
                 &example("translate_sentences.rb"),
@@ -1468,6 +2059,81 @@ mod tests {
 
         let lengths: Vec<usize> = originals.iter().map(|text| text.chars().count()).collect();
         assert_eq!(lengths, [54, 36]);
+    }
+
+    /// What the example Macro taking a recording to a translated subtitle leaves of `ep01`, in which
+    /// whisper-cli hears `INTERVIEW` and the diarize Step one Speaker until 2.5 s, where a second
+    /// takes over halfway through the third Segment: its original and its English texts.
+    async fn interview_translated(name: &str, srt: Option<&str>) -> [Vec<String>; 2] {
+        let mut fixture =
+            TaskMacro::of_media_translated(name, srt, Some(INTERVIEW), numbered_replies());
+        let turn = |start_ms, end_ms, speaker| SpeakerTurn {
+            start_ms,
+            end_ms,
+            speaker,
+        };
+        fixture.components.turns = Some(vec![turn(0, 2_500, 0), turn(2_500, 5_000, 1)]);
+        fixture
+            .run_script_beside(
+                &example("transcribe_interview.rb"),
+                "transcribe_interview",
+                async {},
+            )
+            .await
+            .unwrap();
+        [fixture.texts("ep01.srt"), fixture.texts("ep01.en.srt")]
+    }
+
+    const INTERVIEW: &str = "1\n00:00:00,000 --> 00:00:01,000\n內容A\n\n\
+        2\n00:00:01,000 --> 00:00:02,000\n內容B。\n\n\
+        3\n00:00:02,000 --> 00:00:03,000\n內容C\n\n\
+        4\n00:00:03,000 --> 00:00:04,000\n內容D\n\n\
+        5\n00:00:04,000 --> 00:00:05,000\n內容E\n";
+
+    // @behavior SR-106
+    #[tokio::test]
+    async fn takes_a_recording_to_a_translated_subtitle_with_the_example_macro() {
+        let [originals, translations] = interview_translated("sr-example-interview", None).await;
+
+        assert_eq!(originals, ["內容A，內容B。", "內容C", "內容D，內容E"]);
+        assert_eq!(translations, ["Line 0", "Line 1", "Line 2"]);
+    }
+
+    // @behavior SR-107
+    #[tokio::test]
+    async fn keeps_the_subtitle_there_is_with_the_example_macro() {
+        let [originals, _] =
+            interview_translated("sr-example-interview-kept", Some(TWO_CUES)).await;
+
+        assert_eq!(originals, ["你好，世界"]);
+    }
+
+    // @behavior SR-108
+    #[tokio::test]
+    async fn adds_no_comma_after_a_quoted_sentence_with_the_example_macro() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\n「好。」\n\n\
+            2\n00:00:01,000 --> 00:00:02,000\n然後呢\n";
+
+        let [originals, _] = interview_translated("sr-example-interview-quote", Some(srt)).await;
+
+        assert_eq!(originals, ["「好。」然後呢"]);
+    }
+
+    // @behavior SR-109
+    #[tokio::test]
+    async fn ends_a_run_at_a_sentence_end_with_the_example_macro() {
+        let sentence = format!("{}。", "一".repeat(38));
+        let [opening, ending] = ["二".repeat(18), format!("{}。", "三".repeat(10))];
+        let srt = format!(
+            "1\n00:00:00,000 --> 00:00:00,800\n{sentence}\n\n\
+             2\n00:00:00,800 --> 00:00:01,600\n{opening}\n\n\
+             3\n00:00:01,600 --> 00:00:02,400\n{ending}\n"
+        );
+
+        let [originals, _] =
+            interview_translated("sr-example-interview-sentence", Some(&srt)).await;
+
+        assert_eq!(originals, [sentence, format!("{opening}，{ending}")]);
     }
 
     // @behavior SR-049

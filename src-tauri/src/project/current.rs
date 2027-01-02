@@ -13,6 +13,7 @@ use super::history::UndoHistory;
 use super::mode_hold::{
     is_always_written, is_written_by_edit, ModeHold, ModeProgress, RunningMode,
 };
+use super::opened_project::resource_by_name;
 use super::versions::{ComparedCue, RevertPart, SubtitleVersions};
 use super::{
     translation_only, translation_srt, BackupKind, CleanupScope, DiarizationTarget, ExportKind,
@@ -31,7 +32,7 @@ use crate::transcript::{Segment, Transcript, WrittenText};
 enum ResultBackup {
     /// As a Mode keeps its output: before, as the Project Options ask, and afterwards as an Output.
     ModeOutput,
-    /// As an edit does: once before Tsuzuri first changes it since the Project was opened.
+    /// As an edit does: before, as `BackupPolicy::FirstChange` says.
     FirstChange,
 }
 
@@ -480,7 +481,7 @@ impl CurrentProject {
     ) -> Result<(TranscriptionTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
         let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
-        let target = project.transcription_target(request)?;
+        let target = project.transcription_target(&project.current()?.name, request)?;
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
             &target.name,
@@ -490,19 +491,26 @@ impl CurrentProject {
     }
 
     /// Holds every subtitle of the Current Resource for a Macro to edit, answering the Snapshot it
-    /// reads, with the Checked Segments at `checked_segments`.
+    /// reads, with the Checked Segments at `checked_segments`. Each subtitle is taken as not
+    /// kept yet, so the first change the Macro makes to it keeps it as the Macro found it.
     pub fn hold_for_macro(
         &self,
         checked_segments: Vec<usize>,
     ) -> Result<(MacroTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
-        let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
+        let project = held_project.project.as_mut().ok_or(Failure::NoProject)?;
         let name = project.current()?.name.clone();
         let target = MacroTarget {
             directory: project.directory.clone(),
             snapshot: project.script_snapshot(&name, checked_segments)?,
             name,
         };
+        if let Some(resource) = resource_by_name(&project.resources, &target.name) {
+            let translations = resource.translations.iter().map(|(_, path)| path);
+            for subtitle in resource.subtitle.iter().chain(translations) {
+                project.backups.forget(subtitle);
+            }
+        }
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
             &target.name,
@@ -548,21 +556,54 @@ impl CurrentProject {
             .script_snapshot(&target.name, checked_segments)
     }
 
-    /// What a translation the Macro running on `macro_target` asks for starts from, of the Resource
-    /// the Macro started on, whichever is current now, as `hold_for_translation` answers it. The
+    /// What a transcription the Macro running on `macro_target` asks for starts from, of the Resource
+    /// the Macro started on, whichever is current now, as `hold_for_transcription` answers it. The
     /// Macro already holds every subtitle of it, so nothing more is held.
+    pub fn macro_transcription_target(
+        &self,
+        macro_target: &MacroTarget,
+        request: TranscriptionRequest,
+    ) -> Result<TranscriptionTarget, Failure> {
+        self.lock()
+            .project
+            .as_ref()
+            .filter(|project| project.directory == macro_target.directory)
+            .ok_or(Failure::NoResource)?
+            .transcription_target(&macro_target.name, request)
+    }
+
+    /// What a diarization the Macro running on `macro_target` asks for starts from, as
+    /// `macro_transcription_target` does.
+    pub fn macro_diarization_target(
+        &self,
+        macro_target: &MacroTarget,
+    ) -> Result<DiarizationTarget, Failure> {
+        self.lock()
+            .project
+            .as_ref()
+            .filter(|project| project.directory == macro_target.directory)
+            .ok_or(Failure::NoResource)?
+            .diarization_target(&macro_target.name)
+    }
+
+    /// What a translation the Macro running on `macro_target` asks for starts from, of the Resource
+    /// the Macro started on, whichever is current now, as `hold_for_translation` answers it; refused
+    /// without an original subtitle, which a Macro may start without. The Macro already holds every
+    /// subtitle of it, so nothing more is held.
     pub fn macro_translation_source(
         &self,
         macro_target: &MacroTarget,
         target: Language,
         indexes: Option<&[usize]>,
     ) -> Result<TranslationSource, Failure> {
-        self.lock()
+        let mut held_project = self.lock();
+        let project = held_project
             .project
             .as_mut()
             .filter(|project| project.directory == macro_target.directory)
-            .ok_or(Failure::NoResource)?
-            .start_translation(&macro_target.name, target, indexes)
+            .ok_or(Failure::NoResource)?;
+        project.resource(&macro_target.name)?.original_path()?;
+        project.start_translation(&macro_target.name, target, indexes)
     }
 
     /// Holds the Current Resource for a diarization to write, answering its media file and the
@@ -570,7 +611,7 @@ impl CurrentProject {
     pub fn hold_for_diarization(&self) -> Result<(DiarizationTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
         let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
-        let target = project.diarization_target()?;
+        let target = project.diarization_target(&project.current()?.name)?;
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
             &target.name,
@@ -702,8 +743,8 @@ impl CurrentProject {
         });
     }
 
-    /// Shows the Resource as its files hold it again, once a translation a Macro asked for failed
-    /// partway while the Macro goes on.
+    /// Shows the Resource as its files hold it again, once a task a Macro asked for failed partway
+    /// while the Macro goes on.
     pub fn end_progress(&self) {
         self.change_progress(|progress| *progress = None);
         self.mark_pending_batch(None);

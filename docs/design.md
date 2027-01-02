@@ -222,6 +222,16 @@ CO: Today we talk about privacy
 
 備份在 `.tsuzuri/history/`，名為 `[name][.lang].[UTC].output.srt`，覆蓋前的沒有 `.output`，產出備份是比較的對象。編輯與重譯靠復原紀錄，每次開啟只多留一份備份。任務進度只顯示，取消就回到檔案的內容。
 
+#### 2.5.1 巨集的備份
+
+巨集可能是別人寫的，一次就改掉整份字幕，所以不看覆蓋前備份的設定，每次執行都留。
+
+| 巨集對一份字幕 | 覆蓋前備份 |
+|---|---|
+| 第一次改動前 | 留一份，原文與譯文分開算 |
+| 之後再改 | 不再留，靠復原紀錄 |
+| 只讀取 | 不留 |
+
 ### 2.6 開啟與重讀
 
 | 情況 | 做法 |
@@ -1581,7 +1591,7 @@ segment.with(end_ms: 9000)
 | `texts` | 語言代碼對文字，無譯文無鍵 |
 | `checked` | 勾選段落在 `segments` 的位置 |
 
-空白譯文當成沒有譯文，同 `cue_text`。勾選用位置而非物件，因為內容相同的兩段以值比較會相等。
+還沒有字幕的資源，`segments` 是空陣列。空白譯文當成沒有譯文，同 `cue_text`。勾選用位置而非物件，因為內容相同的兩段以值比較會相等。
 
 ### 14.5 譯文對齊
 
@@ -1742,9 +1752,9 @@ prelude 不帶檔名編譯，它的行因此不會出現。錯誤訊息經 stder
 
 ```ruby
 context.snapshot                          # current Snapshot
-written = context.transcribe(segments: [12, 13])   # dialog defaults, ui 5
-context.diarize
-context.translate(to: "en", segments: written)
+context.transcribe                        # whole media file
+turns = context.diarize                   # Array of SpeakerTurn
+context.translate(to: "en", segments: [12, 13])
 context.edit { |snapshot| ... }           # 14.6
 context.export(:tsv_numbered)             # save dialog, no path
 context.run(:merge_runs)                  # another macro
@@ -1753,12 +1763,13 @@ context.run(:merge_runs)                  # another macro
 | 情況 | 結果 |
 |---|---|
 | 對話方塊停用的條件 | 丟出 `Tsuzuri::Error` |
+| 沒有字幕時編輯 | 丟出 `Tsuzuri::Error` |
 | 編輯不合規則 | 丟出 `Tsuzuri::Error`，帶原因 |
 | 任務失敗 | 丟出 `Tsuzuri::Error`，帶原因 |
 | 使用者取消 | 結束子行程，已完成的步驟留著 |
 | 沒接住的錯誤 | 結束巨集並通知，已完成的步驟留著 |
 
-目前有 `snapshot`、`edit` 與 `translate`，其餘之後才做。參數對應對話方塊可改的項目，唯讀的沿用專案設定。巨集呼叫的任務在巨集自己的輪次裡執行，中途不再確認覆蓋，每步各算一步復原。
+目前有 `snapshot`、`edit`、`transcribe`、`diarize` 與 `translate`，其餘之後才做。參數對應對話方塊可改的項目，唯讀的沿用專案設定。巨集呼叫的任務在巨集自己的輪次裡執行，中途不再確認覆蓋，每步各算一步復原。
 
 #### 14.11.1 來回
 
@@ -1778,7 +1789,42 @@ context.run(:merge_runs)                  # another macro
 
 `sort`、`index` 這類由 C 呼叫區塊的方法不能離開 Fiber，在裡面呼叫動作會丟出 `FiberError`。
 
-#### 14.11.2 翻譯
+#### 14.11.2 轉錄
+
+`transcribe` 照轉錄對話方塊剛打開時的選項轉錄整份媒體檔，沒有參數。
+
+| 情況 | 結果 |
+|---|---|
+| 還沒有字幕 | 建立主語言字幕 |
+| 已有字幕 | 直接取代；備份依 2.5 |
+| 沒有媒體檔 | 丟出 `Tsuzuri::Error` |
+| 常駐翻譯模型 | 先釋放 |
+| 轉錄後辨識（專案設定） | 不執行，屬於對話方塊 |
+
+它回傳寫好的位置，也就是全部段落，勾選隨舊段落消失。要保留字幕的腳本先看 `snapshot.segments.empty?`。只重轉幾段的 `segments:` 之後再做，因為 App 一次只能重轉一個連續範圍（7.5）。
+
+#### 14.11.3 說話者辨識
+
+`diarize` 辨識整份媒體檔，照對話方塊標上說話者，再回傳每段時間是誰在說話（Speaker Turn）。
+
+```ruby
+Tsuzuri::SpeakerTurn = Data.define(:start_ms, :end_ms, :speaker)
+
+turns = context.diarize
+# => [#<data Tsuzuri::SpeakerTurn start_ms=0, end_ms=1200, speaker="Speaker 1">,
+#     #<data Tsuzuri::SpeakerTurn start_ms=900, end_ms=2000, speaker="Speaker 2">]
+```
+
+| 項目 | 規則 |
+|---|---|
+| 順序 | 依開始時間，不同人可重疊 |
+| `speaker` | 與段落的說話者同名 |
+| 已有的說話者名稱 | 覆寫，可復原 |
+| 沒有字幕或媒體檔 | 丟出 `Tsuzuri::Error` |
+
+App 只依重疊最長指派（8.1），準不準由腳本判斷，例如看重疊比例、插話或換人的位置。模型的機率沒有校準，當成把握度會誤判，所以不提供。段落沒有移動，勾選留著。
+
+#### 14.11.4 翻譯
 
 `translate` 照翻譯對話方塊剛打開時的選項執行，只能指定語言與段落。
 
@@ -1792,9 +1838,13 @@ context.run(:merge_runs)                  # another macro
 
 它回傳寫好譯文的位置。段落沒有移動，所以勾選留著。只翻幾段就建立新譯文，檔案看起來會像翻完了，所以拒絕。
 
-| 執行中切到別的資源 | 結果 |
+#### 14.11.5 切換資源
+
+任務執行中使用者可以切到別的資源，已經開始的任務照樣寫回巨集開始時的那個。
+
+| 之後的步驟 | 結果 |
 |---|---|
-| 翻譯 | 照樣寫回原本的資源 |
+| 轉錄、辨識、翻譯 | 照樣寫回原本的資源 |
 | 編輯 | 拒絕，它會取代畫面上的字幕 |
 
 ### 14.12 匯出格式

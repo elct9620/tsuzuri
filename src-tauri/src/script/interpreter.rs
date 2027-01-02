@@ -9,6 +9,7 @@ use beni::{Ccontext, Mrb, Object};
 use super::exchange::{MacroAnswer, MacroRequest};
 use super::registry::{Registration, ScriptFailure};
 use super::snapshot::{ExportOptions, Snapshot};
+use crate::diarization::turns::{speaker_name, SpeakerTurn};
 
 const PRELUDE: &str = include_str!("prelude.rb");
 
@@ -102,12 +103,16 @@ impl ScriptInterpreter {
         answer: &MacroAnswer,
     ) -> Result<Option<MacroRequest>, ScriptFailure> {
         self.macro_request(&format!(
-            "Tsuzuri.__resume_macro({}, {})",
+            "Tsuzuri.__resume_macro({}, {}, {})",
             ruby_snapshot(&answer.snapshot),
             answer
                 .refusal
                 .as_deref()
-                .map_or("nil".to_string(), ruby_string)
+                .map_or("nil".to_string(), ruby_string),
+            answer
+                .speaker_turns
+                .as_deref()
+                .map_or("nil".to_string(), ruby_speaker_turns)
         ))
     }
 
@@ -225,6 +230,23 @@ fn ruby_snapshot(snapshot: &Snapshot) -> String {
         languages.join(", "),
         snapshot.checked_segments
     )
+}
+
+/// Each of `turns` with the name its Speaker is given in a subtitle, so a Script tells by it which
+/// Segments are that Speaker's.
+fn ruby_speaker_turns(turns: &[SpeakerTurn]) -> String {
+    let turns: Vec<String> = turns
+        .iter()
+        .map(|turn| {
+            format!(
+                "Tsuzuri::SpeakerTurn.new(start_ms: {}, end_ms: {}, speaker: {})",
+                turn.start_ms,
+                turn.end_ms,
+                ruby_string(&speaker_name(turn.speaker))
+            )
+        })
+        .collect();
+    format!("[{}]", turns.join(", "))
 }
 
 fn ruby_options(options: &ExportOptions) -> String {
@@ -351,6 +373,7 @@ mod tests {
         MacroAnswer {
             snapshot: snapshot(segments),
             refusal: None,
+            speaker_turns: None,
         }
     }
 
@@ -433,6 +456,7 @@ mod tests {
         interpreter.resume_macro(&MacroAnswer {
             snapshot: snapshot(vec![]),
             refusal: Some("unordered-times (number: 2)".to_string()),
+            speaker_turns: None,
         })
     }
 
@@ -554,6 +578,7 @@ mod tests {
         let ending = interpreter.resume_macro(&MacroAnswer {
             snapshot: translated_snapshot(&["J1"]),
             refusal: None,
+            speaker_turns: None,
         });
 
         assert_eq!(

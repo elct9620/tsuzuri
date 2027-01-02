@@ -31,7 +31,11 @@
   const editing = editingState();
   let macros = $state.raw<ScriptMacro[]>([]);
 
-  const hasSubtitle = $derived(currentResource(project)?.has_subtitle ?? false);
+  /** Whether a Macro has something to start from: a subtitle, or a media file to transcribe. */
+  const isOffered = $derived.by(() => {
+    const resource = currentResource(project);
+    return resource?.has_subtitle || resource?.has_media;
+  });
 
   async function readMacros(): Promise<void> {
     await attempt(t("script.unscanned"), async () => {
@@ -80,7 +84,7 @@
         <ScriptMenuItem
           label={macro.label}
           script={macro.script}
-          disabled={!hasSubtitle || run.isBusy}
+          disabled={!isOffered || run.isBusy}
           choose={(item) => start(macro, item)}
         />
       {/each}

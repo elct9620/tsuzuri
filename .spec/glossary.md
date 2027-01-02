@@ -24,7 +24,7 @@ Finding who is heard when in a media file, by Tsuzuri's own diarize Step running
 
 ### Speaker Turn
 
-One span of a media file during which Speaker Diarization hears one Speaker, by its start, its end and the Speaker's number. Turns of different Speakers may overlap where people talk at once.
+One span of a media file during which Speaker Diarization hears one Speaker, by its start, its end and the Speaker's number. Turns of different Speakers may overlap where people talk at once. A Script reads the Speaker by the name a Segment gets for that number, such as `Speaker 1`.
 
 ### Transcript
 
@@ -353,7 +353,7 @@ Turning the Simplified Chinese left in a Traditional Chinese (Taiwan) text into 
 
 ### Backup
 
-A copy of a subtitle kept in the Project's `.tsuzuri/history/`, of one of two kinds. An Output is what a transcription or translation has just written, always kept, so the edits after it can be compared with what the Mode made. An Overwrite is a subtitle just before Tsuzuri writes over it: kept before every transcription or translation that writes over it when the Project Options ask for it, always before a restore, and before any change the first time Tsuzuri changes the subtitle since the Project was opened, unless a Backup of it was kept since; later changes in that time are left to the Undo History. What Tsuzuri last held of a subtitle changed elsewhere is kept as an Overwrite too, before the change is read in. Each is named `[name].srt` or `[name].[lang].srt` with the UTC time it was taken before `.srt`, and an Output with `.output` after the time, such as `ep01.en.20260925T023000Z.output.srt`; the Resource list never shows one.
+A copy of a subtitle kept in the Project's `.tsuzuri/history/`, of one of two kinds. An Output is what a transcription or translation has just written, always kept, so the edits after it can be compared with what the Mode made. An Overwrite is a subtitle just before Tsuzuri writes over it: kept before every transcription or translation that writes over it when the Project Options ask for it, always before a restore, and before any change the first time Tsuzuri changes the subtitle since the Project was opened or a Macro last started on its Resource, unless a Backup of it was kept since; later changes in that time are left to the Undo History. What Tsuzuri last held of a subtitle changed elsewhere is kept as an Overwrite too, before the change is read in. Each is named `[name].srt` or `[name].[lang].srt` with the UTC time it was taken before `.srt`, and an Output with `.output` after the time, such as `ep01.en.20260925T023000Z.output.srt`; the Resource list never shows one.
 
 #### Rejected
 
@@ -389,7 +389,7 @@ A way of writing out the Current Resource that a Script registers with an id, a 
 
 ### Macro
 
-A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a translate step runs a translation as the Translate Mode does. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
+A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a transcribe, diarize or translate step runs a transcription, a diarization or a translation as its Mode does. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
 
 #### Rejected
 
@@ -397,7 +397,7 @@ A named sequence a Script registers, run from the Macros menu on the Current Res
 
 ### Snapshot
 
-A copy of the Current Resource a Script reads: its Primary Language and translation Languages, each Segment's times, Speaker and its text in every Language, and the positions of the Checked Segments. A translation cue matching no Segment by start and end is not in it, and is dropped when an edit is written back.
+A copy of the Current Resource a Script reads: its Primary Language and translation Languages, each Segment's times, Speaker and its text in every Language, and the positions of the Checked Segments. A Resource without a subtitle has no Segments in it. A translation cue matching no Segment by start and end is not in it, and is dropped when an edit is written back.
 
 ### Stray Process
 

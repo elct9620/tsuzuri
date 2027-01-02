@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 pub enum BackupPolicy {
     /// Every time it is written over, as the Project Options may ask of a Mode.
     EveryWrite,
-    /// Once, before Tsuzuri first changes it since the Project was opened, so what the Undo
-    /// History held can still be taken back once the Project is closed.
+    /// Once, before Tsuzuri first changes it since the Project was opened or a Macro last started on
+    /// its Resource, so what the Undo History held can still be taken back once the Project is
+    /// closed.
     FirstChange,
 }
 
-/// The subtitles a Backup was kept of since the Project was opened.
+/// The subtitles `BackupPolicy::FirstChange` has kept already.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Backups(HashSet<PathBuf>);
 

@@ -128,19 +128,27 @@ describe("TaskProgress", () => {
   });
 
   // @behavior SR-068
-  it("keeps the Script running while its Macro translates", async () => {
+  it("keeps the Script running while its Macro runs a task", async () => {
     await begin("script");
+    const shown = (line: string) => [
+      progressSteps(),
+      screen.queryByText(line, { selector: "p" }) !== null,
+    ];
 
+    await report({ phase: "transcribe", percent: 42 });
+    const transcribing = shown("轉錄 42%");
     await report({
       phase: "translate",
       percent: 63,
       count: { done_count: 132, total: 210 },
     });
+    const translating = shown("翻譯 63%，132 / 210");
 
-    expect([
-      progressSteps(),
-      screen.queryByText("翻譯 63%，132 / 210", { selector: "p" }) !== null,
-    ]).toEqual([["✓準備元件", "◌執行腳本"], true]);
+    const steps = ["✓準備元件", "◌執行腳本"];
+    expect([transcribing, translating]).toEqual([
+      [steps, true],
+      [steps, true],
+    ]);
   });
 
   // @behavior TX-029

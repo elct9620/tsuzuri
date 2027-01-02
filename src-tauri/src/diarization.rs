@@ -16,10 +16,11 @@ use serde::Serialize;
 use crate::conversion;
 use crate::failure::Failure;
 use crate::progress::{enter, Progress};
-use crate::project::{CurrentProject, DiarizationTarget, ResourceHold};
+use crate::project::{CurrentProject, DiarizationTarget, MacroTarget, ResourceHold};
 use crate::steps::{convert_speech, run_step, Mode, ModeRun, Steps, WorkDir, DIARIZATION_STEP};
 use crate::timing::{Phase, PhaseTiming, Phases};
-use crate::toolchain::{ModelSettings, ModelSlot};
+use crate::toolchain::{self, ModelSettings, ModelSlot, Resolver};
+use crate::translation::ResidentLlama;
 use subcommand::DIARIZE_ARGUMENT;
 use turns::{segment_speakers, SpeakerTurn};
 
@@ -30,10 +31,57 @@ pub struct Diarization {
     #[specta(type = specta_typescript::Number)]
     diarize_seconds: f64,
     phases: Vec<PhaseTiming>,
+    /// The Speaker Turns heard, for a Macro to read; the webview has no use for them.
+    #[serde(skip)]
+    pub turns: Vec<SpeakerTurn>,
+}
+
+/// What this machine diarizes with, as its settings say. Finding ffmpeg runs it, so it is looked
+/// for only once something is diarized.
+pub struct DiarizationTools<'a> {
+    pub resolver: Resolver,
+    pub model_settings: ModelSettings,
+    /// The app itself, which runs the diarize Step.
+    pub diarizer: PathBuf,
+    pub resident: &'a ResidentLlama,
+}
+
+impl DiarizationTools<'_> {
+    /// Finds the executables a diarization runs, once the translation Model has made way for the
+    /// diarization Model, as only one Model is loaded at a time.
+    async fn prepare(&self, steps: &impl Steps) -> Result<Executables, Failure> {
+        self.resident.make_room(steps).await;
+        let [ffmpeg] =
+            toolchain::find_ready_executables(self.resolver.clone(), [toolchain::FFMPEG]).await?;
+        Ok(Executables {
+            ffmpeg,
+            diarizer: self.diarizer.clone(),
+        })
+    }
+
+    /// Diarizes the Resource the Macro of `run` started on, under the hold the Macro already has.
+    /// Its intermediate files are kept in `work` until the Macro ends.
+    pub async fn diarize<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &MacroTarget,
+        work: &Path,
+    ) -> Result<Diarization, Failure> {
+        let phases = Phases::start(DiarizeMode::NAME, Phase::Preparation);
+        let job = project.macro_diarization_target(target)?;
+        DiarizeMode {
+            executables: &self.prepare(run.ports()).await?,
+            models: &self.model_settings,
+            work,
+        }
+        .run(run, project, job, phases)
+        .await
+    }
 }
 
 /// The executables a diarization runs: ffmpeg, then the app itself as the diarize Step.
-pub struct Tools {
+pub struct Executables {
     pub ffmpeg: PathBuf,
     pub diarizer: PathBuf,
 }
@@ -41,7 +89,7 @@ pub struct Tools {
 /// The Diarize Mode on the Current Resource: converts its whole media file, runs the diarize Step
 /// and gives the Segments of its subtitle the Speakers heard.
 pub struct DiarizeMode<'a> {
-    pub tools: &'a Tools,
+    pub executables: &'a Executables,
     pub models: &'a ModelSettings,
     pub work: &'a Path,
 }
@@ -66,7 +114,7 @@ impl Mode for DiarizeMode<'_> {
         mut phases: Phases,
     ) -> Result<Diarization, Failure> {
         let DiarizeMode {
-            tools,
+            executables,
             models,
             work,
         } = *self;
@@ -76,8 +124,15 @@ impl Mode for DiarizeMode<'_> {
         let wav = work.join("audio.wav");
         let turns_path = work.join("turns.json");
 
-        let audio_bytes =
-            convert_speech(ports, &mut phases, &tools.ffmpeg, &job.media, None, &wav).await?;
+        let audio_bytes = convert_speech(
+            ports,
+            &mut phases,
+            &executables.ffmpeg,
+            &job.media,
+            None,
+            &wav,
+        )
+        .await?;
 
         enter(ports, &mut phases, Phase::Loading);
         let start = Instant::now();
@@ -91,7 +146,7 @@ impl Mode for DiarizeMode<'_> {
         run_step(
             ports,
             DIARIZATION_STEP,
-            &tools.diarizer,
+            &executables.diarizer,
             &args,
             |line| {
                 if let Some(percent) = subcommand::progress(line) {
@@ -116,6 +171,7 @@ impl Mode for DiarizeMode<'_> {
             audio_seconds: conversion::audio_seconds(audio_bytes),
             diarize_seconds,
             phases: phases.finish(),
+            turns,
         })
     }
 }
@@ -179,7 +235,7 @@ mod tests {
 
     struct Fixture {
         mode: ModeFixture,
-        tools: Tools,
+        executables: Executables,
         settings: ModelSettings,
     }
 
@@ -196,7 +252,7 @@ mod tests {
         fn new(name: &str) -> Fixture {
             let mode = ModeFixture::new(name);
             let dir = &mode.dir;
-            let tools = Tools {
+            let executables = Executables {
                 ffmpeg: dir.script("ffmpeg", RECORDING_FFMPEG),
                 diarizer: dir.script("tsuzuri", DIARIZER),
             };
@@ -209,7 +265,7 @@ mod tests {
             );
             let fixture = Fixture {
                 mode,
-                tools,
+                executables,
                 settings,
             };
             let project_dir = fixture.project_dir();
@@ -239,7 +295,7 @@ mod tests {
         async fn run(&self) -> Result<Diarization, Failure> {
             self.mode
                 .run(&DiarizeMode {
-                    tools: &self.tools,
+                    executables: &self.executables,
                     models: &self.settings,
                     work: &self.work_dir(),
                 })
@@ -362,7 +418,8 @@ mod tests {
 
         fixture.diarize().await.unwrap();
 
-        let args = std::fs::read_to_string(fixture.tools.ffmpeg.with_extension("args")).unwrap();
+        let args =
+            std::fs::read_to_string(fixture.executables.ffmpeg.with_extension("args")).unwrap();
         assert!(!args.contains("-ss"));
         assert!(args.contains("-ar 16000 -ac 1 -c:a pcm_s16le"));
     }
@@ -390,7 +447,7 @@ mod tests {
         let result = fixture.diarize().await;
 
         assert!(matches!(result, Err(Failure::ModelNotChosen { .. })));
-        assert!(!fixture.tools.ffmpeg.with_extension("args").exists());
+        assert!(!fixture.executables.ffmpeg.with_extension("args").exists());
     }
 
     // @behavior DZ-014
@@ -402,7 +459,7 @@ mod tests {
         let result = fixture.diarize().await;
 
         assert!(matches!(result, Err(Failure::NoSubtitle)));
-        assert!(!fixture.tools.ffmpeg.with_extension("args").exists());
+        assert!(!fixture.executables.ffmpeg.with_extension("args").exists());
     }
 
     /// Runs the whole Mode as the app does, with real Components: `TSUZURI_E2E_FFMPEG`, the app
@@ -414,7 +471,7 @@ mod tests {
     async fn diarizes_a_real_recording_through_the_app() {
         let env = |name: &str| PathBuf::from(std::env::var(name).unwrap());
         let mut fixture = Fixture::new("dz-e2e");
-        fixture.tools = Tools {
+        fixture.executables = Executables {
             ffmpeg: env("TSUZURI_E2E_FFMPEG"),
             diarizer: env("TSUZURI_E2E_APP"),
         };
@@ -451,7 +508,7 @@ mod tests {
     async fn names_the_diarize_step_when_it_fails() {
         let fixture = Fixture::new("dz-step-fails");
         write_executable(
-            &fixture.tools.diarizer,
+            &fixture.executables.diarizer,
             "#!/bin/sh\necho 'not a model' >&2\nexit 1\n",
         );
 

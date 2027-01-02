@@ -248,7 +248,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
   腳本（script）是「字幕 → 腳本 → 字幕」的用例，規則是快照與註冊
 ```
 
-情境之間只經由共用核心的型別與 `CurrentProject` 往來，翻譯與轉錄都不直接讀寫專案目錄。只有腳本例外，巨集經 `TranslationTools` 執行翻譯用例。
+情境之間只經由共用核心的型別與 `CurrentProject` 往來，翻譯與轉錄都不直接讀寫專案目錄。只有腳本例外，巨集經 `TranscriptionTools`、`DiarizationTools`、`TranslationTools` 執行任務的用例。
 
 ### 3.3 模組
 
@@ -439,7 +439,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | 首次改動前備份 | 關閉後仍能找回 |
 | 寫完就重讀 | 記憶體與檔案一致 |
 
-任務收尾也在一次取鎖內寫完。外部改過就兩邊都留；覆蓋前備份照專案選項每次或每次開啟留一份，寫出後再留產出備份。
+任務收尾也在一次取鎖內寫完。外部改過就兩邊都留；覆蓋前備份照專案選項每次或每次開啟留一份，寫出後再留產出備份。巨集開始時 `hold_for_macro` 把資源的字幕當成還沒備份，所以它的首次改動會再留一份。
 
 ### 3.9 任務中的字幕
 
@@ -457,6 +457,7 @@ Svelte 元件 ─▶ ipc/project.ts mediaUrl(media) ─▶ <video>／<audio> 直
 | 情況 | 留在檔案 | 留成備份 |
 |---|---|---|
 | 使用者改動 | 改動後的內容 | 開啟後首次改動前 |
+| 巨集改動 | 改動後的內容 | 每次執行首次改動前 |
 | 外部改過，切回視窗 | 外部版本 | Tsuzuri 的版本 |
 | 外部改過，再改動 | 外部版本 | Tsuzuri 的版本 |
 | 任務寫出 | 任務的結果 | 覆蓋前與產出 |
@@ -488,9 +489,9 @@ answer Phase timings
 | `TranscribeMode` | `hold_for_transcription` | ffmpeg、whisper-cli | `write_transcription` |
 | `DiarizeMode` | `hold_for_diarization` | ffmpeg、`diarize` | `write_speakers` |
 | `TranslateMode` | `hold_for_translation` | 常駐 router 載入 | `write_translations` |
-| `MacroMode` | `hold_for_macro` | `script`，翻譯時加上 router | 每步寫回 |
+| `MacroMode` | `hold_for_macro` | `script`，加上任務的 | 每步寫回 |
 
-轉錄與辨識先請常駐 llama-server 釋放模型。轉錄逐段 `push_segment`，翻譯分批 `show_translations` 並 `mark_pending_batch`，保留 N 秒後釋放模型。巨集呼叫 `edit` 或 `translate` 就停下來，寫好才接著跑；翻譯沿用巨集的 hold，在同一個 `ModeRun` 執行 `TranslateMode`。
+轉錄與辨識先請常駐 llama-server 釋放模型。轉錄逐段 `push_segment`，翻譯分批 `show_translations` 並 `mark_pending_batch`，保留 N 秒後釋放模型。巨集呼叫動作就停下來，寫好才接著跑；任務沿用巨集的 hold，在同一個 `ModeRun` 執行各自的 `Mode`。
 
 ### 3.12 任務的規則
 

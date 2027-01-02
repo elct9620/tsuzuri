@@ -1,14 +1,18 @@
 // @vitest-environment happy-dom
-import { screen } from "@testing-library/svelte";
+import { cleanup, screen } from "@testing-library/svelte";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { editingPort } from "#/ipc/editing.ts";
-import { ProjectFeed, type ProjectView } from "#/ipc/project.ts";
+import {
+  ProjectFeed,
+  type ProjectView,
+  type ResourceView,
+} from "#/ipc/project.ts";
 import type { ScannedScript } from "#/ipc/scripts.ts";
 import { EditingSession } from "#/editor/index.ts";
-import { projectOf } from "#/testing/project.ts";
+import { projectOf, resourceOf } from "#/testing/project.ts";
 import { renderFollowingProject } from "#/testing/following-project.ts";
 import { pageContext } from "#/state/context.ts";
 import { TaskRun } from "#/state/task-run.svelte.ts";
@@ -32,12 +36,13 @@ describe("MacroMenu", () => {
   let calls: { command: string; args: unknown }[];
   let unfollow: () => void;
 
-  const project: ProjectView = projectOf({
+  const greeting = projectOf({
     segments: [
       { start_ms: 0, end_ms: 1000, text: "你好" },
       { start_ms: 1000, end_ms: 2000, text: "世界" },
     ],
   });
+  let project: ProjectView;
   const interview: ScannedScript = {
     name: "interview.rb",
     registrations: [
@@ -61,6 +66,7 @@ describe("MacroMenu", () => {
   }
 
   beforeEach(async () => {
+    project = greeting;
     scripts = [interview];
     calls = [];
     macroFailure = null;
@@ -123,6 +129,26 @@ describe("MacroMenu", () => {
       { script: "interview.rb", id: "merge_runs", checkedSegments: [1] },
       [],
     ]);
+  });
+
+  // @behavior SR-090
+  it("offers a Macro with a media file or a subtitle to start from", async () => {
+    const isOffered = async (resource: Partial<ResourceView>) => {
+      project = projectOf({ resources: [resourceOf(resource)] });
+      await show();
+      const [item] = screen.getAllByRole("button", {
+        hidden: true,
+        name: /合併連續發言/,
+      });
+      cleanup();
+      return !(item as HTMLButtonElement).disabled;
+    };
+
+    expect([
+      await isOffered({ has_media: true, has_subtitle: false }),
+      await isOffered({ has_media: false, has_subtitle: true }),
+      await isOffered({ has_media: false, has_subtitle: false }),
+    ]).toEqual([true, true, false]);
   });
 
   async function runMergeRuns(): Promise<void> {

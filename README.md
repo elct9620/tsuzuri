@@ -167,6 +167,7 @@ Ruby scripts add your own Macros and export formats, such as an interview transc
 |---|---|
 | [`merge_runs.rb`](examples/scripts/merge_runs.rb) | A Macro merging a Speaker's runs |
 | [`translate_sentences.rb`](examples/scripts/translate_sentences.rb) | A Macro joining cut sentences, then translating |
+| [`transcribe_interview.rb`](examples/scripts/transcribe_interview.rb) | A Macro from recording to translated subtitle |
 | [`tsv_numbered.rb`](examples/scripts/tsv_numbered.rb) | A TSV export numbering each Speaker's lines |
 | [`transcript.rb`](examples/scripts/transcript.rb) | A text export writing each Speaker's turn |
 

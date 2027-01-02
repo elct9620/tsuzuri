@@ -167,6 +167,7 @@ Hugging Face 快取和其他 Hugging Face 工具共用，已經在裡面的檔�
 |---|---|
 | [`merge_runs.rb`](examples/scripts/merge_runs.rb) | 合併說話者連續段落的巨集 |
 | [`translate_sentences.rb`](examples/scripts/translate_sentences.rb) | 把切開的句子接回再翻譯的巨集 |
+| [`transcribe_interview.rb`](examples/scripts/transcribe_interview.rb) | 從錄音做到譯文的巨集 |
 | [`tsv_numbered.rb`](examples/scripts/tsv_numbered.rb) | 依說話者編號的 TSV 匯出 |
 | [`transcript.rb`](examples/scripts/transcript.rb) | 依說話者分輪的逐字稿匯出 |
 

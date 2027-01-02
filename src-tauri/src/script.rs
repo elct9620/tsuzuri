@@ -1245,11 +1245,22 @@ mod tests {
         /// A Project of `ep01`, a media file with the subtitle `srt` when there is one, and
         /// `ep02`, whose media whisper-cli hears `transcription` in.
         fn of_media(name: &str, srt: Option<&str>, transcription: Option<&str>) -> TaskMacro {
+            let replies = Replies::default();
+            TaskMacro::of_media_translated(name, srt, transcription, replies)
+        }
+
+        /// As `of_media` makes, with a llama-server answering through `replies`.
+        fn of_media_translated(
+            name: &str,
+            srt: Option<&str>,
+            transcription: Option<&str>,
+            replies: Replies,
+        ) -> TaskMacro {
             let files: Vec<(&str, &str)> = [("ep01.mp4", "media"), ("ep02.mp4", "media")]
                 .into_iter()
                 .chain(srt.map(|srt| ("ep01.srt", srt)))
                 .collect();
-            let mut fixture = TaskMacro::with_files(name, &files, Replies::default());
+            let mut fixture = TaskMacro::with_files(name, &files, replies);
             fixture.components.transcription = transcription.map(str::to_string);
             fixture
         }
@@ -1934,10 +1945,9 @@ mod tests {
         cues_of(&dir.path().join("ep01.srt"))
     }
 
-    /// The original and the English texts the example Macro translating sentences leaves of `srt`,
-    /// run with the second Segment checked.
-    async fn sentences_translated(name: &str, srt: &str) -> [Vec<String>; 2] {
-        let replies = Replies {
+    /// Replies translating every line as its number, as a text left in Chinese fails a check.
+    fn numbered_replies() -> Replies {
+        Replies {
             translation: Box::new(|(_, lines)| {
                 translations(
                     lines
@@ -1947,8 +1957,13 @@ mod tests {
                 )
             }),
             ..Replies::default()
-        };
-        let fixture = TaskMacro::with_files(name, &[("ep01.srt", srt)], replies);
+        }
+    }
+
+    /// The original and the English texts the example Macro translating sentences leaves of `srt`,
+    /// run with the second Segment checked.
+    async fn sentences_translated(name: &str, srt: &str) -> [Vec<String>; 2] {
+        let fixture = TaskMacro::with_files(name, &[("ep01.srt", srt)], numbered_replies());
         fixture
             .run_script_beside(
                 &example("translate_sentences.rb"),
@@ -2001,6 +2016,81 @@ mod tests {
 
         let lengths: Vec<usize> = originals.iter().map(|text| text.chars().count()).collect();
         assert_eq!(lengths, [54, 36]);
+    }
+
+    /// What the example Macro taking a recording to a translated subtitle leaves of `ep01`, in which
+    /// whisper-cli hears `INTERVIEW` and the diarize Step one Speaker until 2.5 s, where a second
+    /// takes over halfway through the third Segment: its original and its English texts.
+    async fn interview_translated(name: &str, srt: Option<&str>) -> [Vec<String>; 2] {
+        let mut fixture =
+            TaskMacro::of_media_translated(name, srt, Some(INTERVIEW), numbered_replies());
+        let turn = |start_ms, end_ms, speaker| SpeakerTurn {
+            start_ms,
+            end_ms,
+            speaker,
+        };
+        fixture.components.turns = Some(vec![turn(0, 2_500, 0), turn(2_500, 5_000, 1)]);
+        fixture
+            .run_script_beside(
+                &example("transcribe_interview.rb"),
+                "transcribe_interview",
+                async {},
+            )
+            .await
+            .unwrap();
+        [fixture.texts("ep01.srt"), fixture.texts("ep01.en.srt")]
+    }
+
+    const INTERVIEW: &str = "1\n00:00:00,000 --> 00:00:01,000\n內容A\n\n\
+        2\n00:00:01,000 --> 00:00:02,000\n內容B。\n\n\
+        3\n00:00:02,000 --> 00:00:03,000\n內容C\n\n\
+        4\n00:00:03,000 --> 00:00:04,000\n內容D\n\n\
+        5\n00:00:04,000 --> 00:00:05,000\n內容E\n";
+
+    // @behavior SR-106
+    #[tokio::test]
+    async fn takes_a_recording_to_a_translated_subtitle_with_the_example_macro() {
+        let [originals, translations] = interview_translated("sr-example-interview", None).await;
+
+        assert_eq!(originals, ["內容A，內容B。", "內容C", "內容D，內容E"]);
+        assert_eq!(translations, ["Line 0", "Line 1", "Line 2"]);
+    }
+
+    // @behavior SR-107
+    #[tokio::test]
+    async fn keeps_the_subtitle_there_is_with_the_example_macro() {
+        let [originals, _] =
+            interview_translated("sr-example-interview-kept", Some(TWO_CUES)).await;
+
+        assert_eq!(originals, ["你好，世界"]);
+    }
+
+    // @behavior SR-108
+    #[tokio::test]
+    async fn adds_no_comma_after_a_quoted_sentence_with_the_example_macro() {
+        let srt = "1\n00:00:00,000 --> 00:00:01,000\n「好。」\n\n\
+            2\n00:00:01,000 --> 00:00:02,000\n然後呢\n";
+
+        let [originals, _] = interview_translated("sr-example-interview-quote", Some(srt)).await;
+
+        assert_eq!(originals, ["「好。」然後呢"]);
+    }
+
+    // @behavior SR-109
+    #[tokio::test]
+    async fn ends_a_run_at_a_sentence_end_with_the_example_macro() {
+        let sentence = format!("{}。", "一".repeat(38));
+        let [opening, ending] = ["二".repeat(18), format!("{}。", "三".repeat(10))];
+        let srt = format!(
+            "1\n00:00:00,000 --> 00:00:00,800\n{sentence}\n\n\
+             2\n00:00:00,800 --> 00:00:01,600\n{opening}\n\n\
+             3\n00:00:01,600 --> 00:00:02,400\n{ending}\n"
+        );
+
+        let [originals, _] =
+            interview_translated("sr-example-interview-sentence", Some(&srt)).await;
+
+        assert_eq!(originals, [sentence, format!("{opening}，{ending}")]);
     }
 
     // @behavior SR-049

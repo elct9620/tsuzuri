@@ -957,3 +957,39 @@ A diarization moves no Segment, as a translation does not.
 | Given | the Macro `print` of `print.rb`, printing with `p` what `diarize` answers, and a Snapshot holding one Segment |
 | When | the app starts itself as `script macro` on it, and is answered with a Speaker Turn of the first Speaker from 0 to 0.9 s |
 | Then | its output is the line `request` alone, the request file asks for `diarize` and nothing more, and the file it prints to holds that turn as `Speaker 1`'s |
+
+## `SR-106` Taking a recording to a translated subtitle with the example Macro
+
+It joins what one Speaker says in a row, and leaves a Segment apart when a fifth or more of the talk in it is someone else's, since nothing would show that once it is joined.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/transcribe_interview.rb`, and a media file with no subtitle holding `內容A`, `內容B。`, `內容C`, `內容D` and `內容E`, in which a second Speaker takes over halfway through `內容C` |
+| When | its Macro runs |
+| Then | the subtitle holds `內容A，內容B。`, `內容C` and `內容D，內容E`, and its `en` translation one cue for each |
+
+## `SR-107` Keeping the subtitle there is with the example Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/transcribe_interview.rb`, and a media file whose subtitle holds `你好` and `世界` |
+| When | its Macro runs |
+| Then | nothing is transcribed, and the subtitle holds `你好，世界` |
+
+## `SR-108` Adding no comma after a quoted sentence with the example Macro
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/transcribe_interview.rb`, and a media file whose subtitle holds `「好。」` and `然後呢` |
+| When | its Macro runs |
+| Then | the subtitle holds `「好。」然後呢` |
+
+## `SR-109` Ending a run at a sentence end with the example Macro
+
+A sentence cut in two translates badly, so a run long enough ends where a sentence does rather than taking in part of the next one.
+
+| Step | Statement |
+| --- | --- |
+| Given | `examples/scripts/transcribe_interview.rb`, and a media file whose subtitle holds a whole sentence of 39 characters, then one sentence cut into Segments of 18 and 11 |
+| When | its Macro runs |
+| Then | the subtitle holds the first sentence alone, and the second joined |

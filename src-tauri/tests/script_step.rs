@@ -67,12 +67,15 @@ const UNTRANSCRIBED: &str =
     r#"{"primary": "zh-TW", "languages": ["zh-TW"], "checked_segments": [], "segments": []}"#;
 
 /// Runs the Macro `print` of `script` on `snapshot` in `dir`, answering what it asks for with
-/// `GREETING`.
+/// `GREETING` and one Speaker Turn.
 fn run_macro(dir: &RunDir, script: &Path, snapshot: &str) -> Output {
     dir.write("snapshot.json", snapshot);
     dir.write(
         "answer.json",
-        &format!(r#"{{"snapshot": {GREETING}, "refusal": null}}"#),
+        &format!(
+            r#"{{"snapshot": {GREETING}, "refusal": null,
+                "speaker_turns": [{{"start_ms": 0, "end_ms": 900, "speaker": 0}}]}}"#
+        ),
     );
     let mut child = tsuzuri_script("macro", script)
         .arg("print")
@@ -132,6 +135,31 @@ fn asks_the_app_to_transcribe() {
             (Some(0), "request\n".to_string(), String::new()),
             r#"{"kind":"transcribe"}"#.to_string(),
             "[0]\n".to_string()
+        )
+    );
+}
+
+// @behavior SR-105
+#[test]
+fn asks_the_app_to_diarize() {
+    let dir = RunDir::new("script-step-diarize");
+    let script = dir.write(
+        "print.rb",
+        "Tsuzuri.macro(:print) { |context| p context.diarize.map(&:to_h) }",
+    );
+
+    let output = run_macro(&dir, &script, GREETING);
+
+    assert_eq!(
+        (
+            streams(&output),
+            dir.read("request.json"),
+            dir.read("logs/print.rb.log")
+        ),
+        (
+            (Some(0), "request\n".to_string(), String::new()),
+            r#"{"kind":"diarize"}"#.to_string(),
+            "[{start_ms: 0, end_ms: 900, speaker: \"Speaker 1\"}]\n".to_string()
         )
     );
 }

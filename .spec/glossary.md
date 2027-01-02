@@ -24,7 +24,7 @@ Finding who is heard when in a media file, by Tsuzuri's own diarize Step running
 
 ### Speaker Turn
 
-One span of a media file during which Speaker Diarization hears one Speaker, by its start, its end and the Speaker's number. Turns of different Speakers may overlap where people talk at once.
+One span of a media file during which Speaker Diarization hears one Speaker, by its start, its end and the Speaker's number. Turns of different Speakers may overlap where people talk at once. A Script reads the Speaker by the name a Segment gets for that number, such as `Speaker 1`.
 
 ### Transcript
 
@@ -389,7 +389,7 @@ A way of writing out the Current Resource that a Script registers with an id, a 
 
 ### Macro
 
-A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a transcribe or translate step runs a transcription or a translation as its Mode does. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
+A named sequence a Script registers, run from the Macros menu on the Current Resource. Its steps call Tsuzuri's actions; an edit step returns new Segments from a Snapshot, which are checked and written as one step of the Undo History, and a transcribe, diarize or translate step runs a transcription, a diarization or a translation as its Mode does. The Macro waits at each step until Tsuzuri has carried it out, then goes on with a new Snapshot. A Macro runs as a Mode, and failing or cancelling it ends its process while the steps already done stay.
 
 #### Rejected
 

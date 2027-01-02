@@ -564,6 +564,20 @@ impl CurrentProject {
             .transcription_target(&macro_target.name, request)
     }
 
+    /// What a diarization the Macro running on `macro_target` asks for starts from, as
+    /// `macro_transcription_target` does.
+    pub fn macro_diarization_target(
+        &self,
+        macro_target: &MacroTarget,
+    ) -> Result<DiarizationTarget, Failure> {
+        self.lock()
+            .project
+            .as_ref()
+            .filter(|project| project.directory == macro_target.directory)
+            .ok_or(Failure::NoResource)?
+            .diarization_target(&macro_target.name)
+    }
+
     /// What a translation the Macro running on `macro_target` asks for starts from, of the Resource
     /// the Macro started on, whichever is current now, as `hold_for_translation` answers it; refused
     /// without an original subtitle, which a Macro may start without. The Macro already holds every
@@ -589,7 +603,7 @@ impl CurrentProject {
     pub fn hold_for_diarization(&self) -> Result<(DiarizationTarget, ResourceHold<'_>), Failure> {
         let mut held_project = self.lock();
         let project = held_project.project.as_ref().ok_or(Failure::NoProject)?;
-        let target = project.diarization_target()?;
+        let target = project.diarization_target(&project.current()?.name)?;
         held_project.mode_hold = Some(ModeHold::new(
             &target.directory,
             &target.name,

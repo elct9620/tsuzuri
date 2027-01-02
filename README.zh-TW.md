@@ -170,7 +170,7 @@ Hugging Face 快取和其他 Hugging Face 工具共用，已經在裡面的檔�
 | [`tsv_numbered.rb`](examples/scripts/tsv_numbered.rb) | 依說話者編號的 TSV 匯出 |
 | [`transcript.rb`](examples/scripts/transcript.rb) | 依說話者分輪的逐字稿匯出 |
 
-腳本讀到字幕的複本，回傳新的段落或文字，由 Tsuzuri 檢查後寫入，每次編輯算一步復原。巨集也能呼叫轉錄與翻譯。腳本碰不到檔案與網路。腳本 API 見 [docs/design.md](docs/design.md) 第 14 章。
+腳本讀到字幕的複本，回傳新的段落或文字，由 Tsuzuri 檢查後寫入，每次編輯算一步復原。巨集也能轉錄、辨識說話者與翻譯。腳本碰不到檔案與網路。腳本 API 見 [docs/design.md](docs/design.md) 第 14 章。
 
 ### 腳本除錯
 

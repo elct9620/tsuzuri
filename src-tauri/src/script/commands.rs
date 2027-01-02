@@ -6,6 +6,7 @@ use super::output::{clear_output, output_path};
 use super::{
     script_path, ExportFormatRequest, MacroMode, ScannedScript, ScriptRegistry, SCRIPTS_DIR,
 };
+use crate::diarization::commands::diarization_tools;
 use crate::failure::Failure;
 use crate::json_settings::settings_dir;
 use crate::processes::{AppPorts, Processes};
@@ -68,6 +69,7 @@ pub async fn run_macro(
         work: &work,
         output: &output,
         transcription: &transcription_tools(&app, &resident)?,
+        diarization: &diarization_tools(&app, &resident)?,
         translation: &translation_tools(&app, &resident)?,
     };
     run_mode(&mode, &run, current.inner(), phases).await

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::snapshot::{Snapshot, SnapshotSegment};
+use crate::diarization::turns::SpeakerTurn;
 use crate::language::Language;
 
 /// The line a Macro writes once its request is there.
@@ -29,6 +30,8 @@ pub enum MacroRequest {
     },
     /// Transcribe the whole media file as the Transcribe Mode does, over the subtitle there is.
     Transcribe,
+    /// Diarize the whole media file as the Diarize Mode does, over the Speakers there are.
+    Diarize,
     /// End the Macro with the refusal it was last answered, which its Script did not rescue. It
     /// waits for no answer.
     EndRefused,
@@ -41,6 +44,8 @@ pub struct MacroAnswer {
     pub snapshot: Snapshot,
     /// Why nothing was written, which the call raises in the Script.
     pub refusal: Option<String>,
+    /// What a diarization heard, none for anything else asked for.
+    pub speaker_turns: Option<Vec<SpeakerTurn>>,
 }
 
 /// The files of one Macro's run, in its work directory.

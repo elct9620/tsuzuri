@@ -895,3 +895,65 @@ A Macro asks nobody halfway, as a translation in one does not either, so a Scrip
 | Given | a Macro running on a Resource with no Segments |
 | When | it reaches transcribing |
 | Then | the editor shows Placeholder rows |
+
+## `SR-099` Answering the Speaker Turns a Macro's diarization hears
+
+Which Segments are sure to be one Speaker's depends on the recording, so the Script gets what was heard rather than a verdict on it.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource with two Segments, in whose media one Speaker is heard from 0 to 1.2 s and another from 0.9 to 2 s |
+| When | a Macro diarizes it |
+| Then | the call answers both Speaker Turns as `Speaker 1` and `Speaker 2`, overlapping as heard, and the Snapshot gives the Segments the same names |
+
+## `SR-100` Diarizing in a Macro over the Speakers there are
+
+A diarization cannot tell which name belongs to whom, so it writes over the names the user gave, as it does from its dialog, and undoing it brings them back.
+
+| Step | Statement |
+| --- | --- |
+| Given | a Resource whose two Segments are given to `阿福`, and a Macro that diarizes and then merges them |
+| When | the change is undone twice |
+| Then | the first undo leaves `Speaker 1` and `Speaker 2`, and the second brings back `阿福` on both |
+
+## `SR-101` Keeping the Checked Segments through a diarization
+
+A diarization moves no Segment, as a translation does not.
+
+| Step | Statement |
+| --- | --- |
+| Given | the second Segment checked |
+| When | a Macro diarizes |
+| Then | the Snapshot still has the second Segment checked |
+
+## `SR-102` Freeing the translation Model before a Macro diarizes
+
+| Step | Statement |
+| --- | --- |
+| Given | a translation Model kept for 60 seconds after a translation |
+| When | a Macro translates and then diarizes |
+| Then | the translation Model is freed before the diarization starts a Component |
+
+## `SR-103` Diarizing the Resource a Macro started on once another is selected
+
+| Step | Statement |
+| --- | --- |
+| Given | a Macro diarizing `ep01` |
+| When | `ep02` is selected while it does |
+| Then | the Speakers are written to `ep01`, and `ep02` stays current |
+
+## `SR-104` Raising in the Script why a diarization failed
+
+| Step | Statement |
+| --- | --- |
+| Given | a diarize Step failing with `not a model`, and a Resource with a media file and no subtitle |
+| When | a Macro diarizes each |
+| Then | the calls raise `Tsuzuri::Error` reading `step-failed (step: diarize, detail: not a model)` and `no-subtitle`, and the Speakers there were stay |
+
+## `SR-105` Asking the app to diarize
+
+| Step | Statement |
+| --- | --- |
+| Given | the Macro `print` of `print.rb`, printing with `p` what `diarize` answers, and a Snapshot holding one Segment |
+| When | the app starts itself as `script macro` on it, and is answered with a Speaker Turn of the first Speaker from 0 to 0.9 s |
+| Then | its output is the line `request` alone, the request file asks for `diarize` and nothing more, and the file it prints to holds that turn as `Speaker 1`'s |

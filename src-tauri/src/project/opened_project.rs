@@ -1009,16 +1009,15 @@ impl Project {
         })
     }
 
-    /// The Current Resource's media file and the original subtitle a diarization gives Speakers
-    /// to, refused without either.
-    pub(super) fn diarization_target(&self) -> Result<DiarizationTarget, Failure> {
-        let name = self.current()?.name.clone();
-        let resource = self.resource(&name)?;
+    /// The named Resource's media file and the original subtitle a diarization gives Speakers to,
+    /// refused without either.
+    pub(super) fn diarization_target(&self, name: &str) -> Result<DiarizationTarget, Failure> {
+        let resource = self.resource(name)?;
         let media = resource.media.clone().ok_or(Failure::NoMedia)?;
         let subtitle = resource.original_path()?.to_path_buf();
         Ok(DiarizationTarget {
             directory: self.directory.clone(),
-            name,
+            name: name.to_string(),
             media,
             subtitle,
         })

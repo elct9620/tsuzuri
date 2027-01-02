@@ -5,9 +5,10 @@ module Tsuzuri
 
   Snapshot = Data.define(:primary, :languages, :segments, :checked)
   Segment = Data.define(:start_ms, :end_ms, :speaker, :texts)
+  SpeakerTurn = Data.define(:start_ms, :end_ms, :speaker)
 
   # mruby's Data has no `with`, which reads clearer than building each copy by hand.
-  [Snapshot, Segment].each do |type|
+  [Snapshot, Segment, SpeakerTurn].each do |type|
     type.class_eval do
       def with(**changes)
         self.class.new(**to_h.merge(changes))
@@ -43,6 +44,13 @@ module Tsuzuri
       (0...@snapshot.segments.size).to_a
     end
 
+    # Gives each Segment the Speaker heard longest during it, as the Diarize dialog does, over the
+    # names there are. Answers every SpeakerTurn heard in the media file by when it starts, each
+    # with its Speaker's name as a Segment holds it; those of different Speakers may overlap.
+    def diarize
+      __ask({ kind: "diarize" })
+    end
+
     # Translates the original into the Language `to` with what the Translate dialog starts with:
     # every Segment, written over a translation there already is, or only those at `segments`,
     # positions in the Snapshot, again into that translation. Answers the positions asked for that
@@ -71,17 +79,20 @@ module Tsuzuri
       error.equal?(@refusal)
     end
 
-    # Leaves the Macro until Tsuzuri has carried out `request`, raising why when it refuses, or when
-    # it could not read the request and so answers no Snapshot. From a Fiber the Script made,
+    # Leaves the Macro until Tsuzuri has carried out `request`, answering the Speaker Turns when it
+    # asked for those. It raises why when Tsuzuri refuses, or when it could not read the request and
+    # so answers no Snapshot. From a Fiber the Script made,
     # leaving would only go back to the Script.
     def __ask(request)
       raise Error, "call context from the Macro's own block, not from a Fiber" unless Fiber.current == @fiber
 
-      snapshot, reason = Fiber.yield(Tsuzuri.__json(request))
+      snapshot, reason, speaker_turns = Fiber.yield(Tsuzuri.__json(request))
       raise Error, reason unless snapshot
 
       @snapshot = snapshot
       raise @refusal = Error.new(reason) if reason
+
+      speaker_turns
     end
   end
 
@@ -133,10 +144,10 @@ module Tsuzuri
     end
 
     # Goes on with the Macro as `__start_macro` does, handing the call it left the Snapshot as it is
-    # now and why Tsuzuri refused, or nil when it did not; no Snapshot when it could not read what
-    # the call asked for.
-    def __resume_macro(snapshot, reason)
-      @macro.resume(snapshot, reason)
+    # now, why Tsuzuri refused, or nil when it did not, and the Speaker Turns a diarization heard; no
+    # Snapshot when it could not read what the call asked for.
+    def __resume_macro(snapshot, reason, speaker_turns = nil)
+      @macro.resume(snapshot, reason, speaker_turns)
     end
 
     def __block(id, kind)

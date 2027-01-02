@@ -16,10 +16,11 @@ use serde::Serialize;
 use crate::conversion;
 use crate::failure::Failure;
 use crate::progress::{enter, Progress};
-use crate::project::{CurrentProject, DiarizationTarget, ResourceHold};
+use crate::project::{CurrentProject, DiarizationTarget, MacroTarget, ResourceHold};
 use crate::steps::{convert_speech, run_step, Mode, ModeRun, Steps, WorkDir, DIARIZATION_STEP};
 use crate::timing::{Phase, PhaseTiming, Phases};
-use crate::toolchain::{ModelSettings, ModelSlot};
+use crate::toolchain::{self, ModelSettings, ModelSlot, Resolver};
+use crate::translation::ResidentLlama;
 use subcommand::DIARIZE_ARGUMENT;
 use turns::{segment_speakers, SpeakerTurn};
 
@@ -30,6 +31,53 @@ pub struct Diarization {
     #[specta(type = specta_typescript::Number)]
     diarize_seconds: f64,
     phases: Vec<PhaseTiming>,
+    /// The Speaker Turns heard, for a Macro to read; the webview has no use for them.
+    #[serde(skip)]
+    pub turns: Vec<SpeakerTurn>,
+}
+
+/// What this machine diarizes with, as its settings say. Finding ffmpeg runs it, so it is looked
+/// for only once something is diarized.
+pub struct DiarizationTools<'a> {
+    pub resolver: Resolver,
+    pub model_settings: ModelSettings,
+    /// The app itself, which runs the diarize Step.
+    pub diarizer: PathBuf,
+    pub resident: &'a ResidentLlama,
+}
+
+impl DiarizationTools<'_> {
+    /// Finds the executables a diarization runs, once the translation Model has made way for the
+    /// diarization Model, as only one Model is loaded at a time.
+    async fn prepare(&self, steps: &impl Steps) -> Result<Executables, Failure> {
+        self.resident.make_room(steps).await;
+        let [ffmpeg] =
+            toolchain::find_ready_executables(self.resolver.clone(), [toolchain::FFMPEG]).await?;
+        Ok(Executables {
+            ffmpeg,
+            diarizer: self.diarizer.clone(),
+        })
+    }
+
+    /// Diarizes the Resource the Macro of `run` started on, under the hold the Macro already has.
+    /// Its intermediate files are kept in `work` until the Macro ends.
+    pub async fn diarize<'a, P: Progress + Steps + Sync>(
+        &self,
+        run: &ModeRun<'a, P>,
+        project: &'a CurrentProject,
+        target: &MacroTarget,
+        work: &Path,
+    ) -> Result<Diarization, Failure> {
+        let phases = Phases::start(DiarizeMode::NAME, Phase::Preparation);
+        let job = project.macro_diarization_target(target)?;
+        DiarizeMode {
+            executables: &self.prepare(run.ports()).await?,
+            models: &self.model_settings,
+            work,
+        }
+        .run(run, project, job, phases)
+        .await
+    }
 }
 
 /// The executables a diarization runs: ffmpeg, then the app itself as the diarize Step.
@@ -123,6 +171,7 @@ impl Mode for DiarizeMode<'_> {
             audio_seconds: conversion::audio_seconds(audio_bytes),
             diarize_seconds,
             phases: phases.finish(),
+            turns,
         })
     }
 }

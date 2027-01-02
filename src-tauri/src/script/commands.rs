@@ -89,7 +89,7 @@ pub async fn run_export_format(
     request: ExportFormatRequest,
     path: PathBuf,
 ) -> Result<(), Failure> {
-    let script = script_library(&app)?.path(&request.script)?;
+    let content = script_library(&app)?.content(&request.script)?;
     let output = output_path(
         &current.directory().ok_or(Failure::NoProject)?,
         &request.script,
@@ -103,7 +103,7 @@ pub async fn run_export_format(
         .run_until_cancelled(super::make_export_text(
             run.ports(),
             &tsuzuri,
-            &script,
+            &content,
             &request.id,
             &input,
             &work,

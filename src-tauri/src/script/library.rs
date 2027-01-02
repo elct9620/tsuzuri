@@ -1,7 +1,10 @@
-//! Where the Scripts a run may use are kept.
+//! Where the Scripts a run may use are kept, and what each holds.
 
+use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
 
 use super::registry::{ScriptFile, ScriptOrigin};
 use crate::failure::Failure;
@@ -47,8 +50,21 @@ impl ScriptLibrary {
         Ok(files)
     }
 
+    /// What `script` holds now.
+    pub fn content(&self, script: &ScriptFile) -> Result<ScriptContent, Failure> {
+        let bytes = std::fs::read(self.path(script)?)?;
+        Ok(ScriptContent {
+            name: script.name.clone(),
+            digest: Sha256::digest(&bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+            bytes,
+        })
+    }
+
     /// Where `script` is, refused when its name reaches outside its folder.
-    pub fn path(&self, script: &ScriptFile) -> Result<PathBuf, Failure> {
+    fn path(&self, script: &ScriptFile) -> Result<PathBuf, Failure> {
         self.dir(script.origin)
             .map(|dir| (dir, dir.join(&script.name)))
             .filter(|(dir, path)| path.parent() == Some(dir) && has_script_extension(path))
@@ -63,6 +79,31 @@ impl ScriptLibrary {
             ScriptOrigin::User => Some(&self.user_dir),
             ScriptOrigin::Project => self.project_dir.as_deref(),
         }
+    }
+}
+
+/// What a Script's file held when it was read. A script Step loads this rather than the file, which
+/// another program may write over between what is checked here and the Step starting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptContent {
+    name: String,
+    /// The SHA-256 of what the file held, in hexadecimal.
+    pub digest: String,
+    bytes: Vec<u8>,
+}
+
+impl ScriptContent {
+    /// The Ruby source, where a byte that is not text reads as `\u{fffd}`; the script Step refuses
+    /// such a file itself.
+    pub fn text(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.bytes)
+    }
+
+    /// Writes it to a file in `directory` named as the Script is, as its errors name it by that.
+    pub fn write_to(&self, directory: &Path) -> io::Result<PathBuf> {
+        let path = directory.join(&self.name);
+        std::fs::write(&path, &self.bytes)?;
+        Ok(path)
     }
 }
 

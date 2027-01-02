@@ -1227,3 +1227,13 @@ The user's own Scripts and the Project's may share a file name, and a run starts
 | Given | the user's `interview.rb` and the Project's `interview.rb`, both registering the Macro labelled `合併連續發言` |
 | When | the second item of the Macros menu is chosen |
 | Then | the items stand beside `interview.rb` and `interview.rb（專案）`, and the Project's runs |
+
+## `SR-136` Loading a Script as it was read
+
+Another program, such as a file sync, may write over a Script at any moment. What Tsuzuri checked is what runs, so the script Step loads a copy of it rather than the file.
+
+| Step | Statement |
+| --- | --- |
+| Given | `a.rb` registering the Macro `a`, written over to register `b` just as its script Step starts |
+| When | the Scripts are scanned, then scanned again |
+| Then | the first scan offers `a` and the second offers `b` |

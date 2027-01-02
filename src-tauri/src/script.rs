@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -24,7 +23,7 @@ use crate::timing::{Phase, Phases};
 use crate::transcription::{TranscribeMode, TranscriptionTools};
 use crate::translation::{TranslationOptions, TranslationPlan, TranslationScope, TranslationTools};
 use exchange::{ExportParams, MacroExchange, MacroRequest, MacroResponse, RESPONSE_LINE};
-use library::ScriptLibrary;
+use library::{ScriptContent, ScriptLibrary};
 use registry::{ApiVersion, Registration, ScriptFailure, ScriptFile};
 use snapshot::{ExportInput, Snapshot};
 use subcommand::SCRIPT_ARGUMENT;
@@ -60,10 +59,10 @@ pub struct ExportFormatRequest {
     pub has_blank_lines: bool,
 }
 
-/// What the last scan found, by Script, with the hash of the source it was found in, so a
+/// What the last scan found, by Script, with the digest of what it held then, so a
 /// Script is loaded again only once it changes.
 #[derive(Default)]
-pub struct ScriptRegistry(Mutex<BTreeMap<ScriptFile, (u64, ScannedScript)>>);
+pub struct ScriptRegistry(Mutex<BTreeMap<ScriptFile, (String, ScannedScript)>>);
 
 impl ScriptRegistry {
     /// What the last scan found, in the order of the Scripts.
@@ -144,19 +143,20 @@ pub async fn scan(
     let _work = WorkDir::try_new(work)?;
     let mut scanned = Vec::new();
     for file in &files {
-        let path = library.path(file)?;
-        let source = std::fs::read_to_string(&path)?;
-        let hash = source_hash(&source);
+        let content = library.content(file)?;
         let known = registry.0.lock().unwrap().get(file).cloned();
         let script = match known {
-            Some((known_hash, script)) if known_hash == hash && !is_forced => script,
-            _ => scan_script(file, &path, &source, steps, tsuzuri, work).await,
+            Some((digest, script)) if digest == content.digest && !is_forced => script,
+            _ => {
+                let path = content.write_to(work)?;
+                scan_script(file, &content.text(), &path, steps, tsuzuri, work).await
+            }
         };
         registry
             .0
             .lock()
             .unwrap()
-            .insert(file.clone(), (hash, script.clone()));
+            .insert(file.clone(), (content.digest, script.clone()));
         scanned.push(script);
     }
     let mut found = registry.0.lock().unwrap();
@@ -164,16 +164,10 @@ pub async fn scan(
     Ok(scanned)
 }
 
-fn source_hash(source: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    source.hash(&mut hasher);
-    hasher.finish()
-}
-
 async fn scan_script(
     file: &ScriptFile,
-    path: &Path,
     source: &str,
+    path: &Path,
     steps: &impl Steps,
     tsuzuri: &Path,
     work: &Path,
@@ -345,6 +339,7 @@ impl MacroMode<'_> {
         params: &ExportParams,
     ) -> Result<bool, Failure> {
         let (script, label, extension) = self.export_format(caller.script, &params.id)?;
+        let content = self.library.content(&script)?;
         let (input, suggested_path) = project.macro_export_source(
             target,
             params.has_speakers,
@@ -363,7 +358,7 @@ impl MacroMode<'_> {
         let text = make_export_text(
             run.ports(),
             self.tsuzuri,
-            &self.library.path(&script)?,
+            &content,
             &params.id,
             &input,
             &caller.work.join("export"),
@@ -416,14 +411,10 @@ impl MacroMode<'_> {
                 script, id, work, ..
             } = *running_macro;
             std::fs::create_dir_all(work)?;
+            let content_path = self.library.content(script)?.write_to(work)?;
             let exchange = MacroExchange::new(work);
             exchange.write_snapshot(snapshot)?;
-            let args = step_args(
-                "macro",
-                &self.library.path(script)?,
-                id,
-                [work, self.output],
-            );
+            let args = step_args("macro", &content_path, id, [work, self.output]);
             let mut step = RunningStep::start(ports, SCRIPT_STEP, self.tsuzuri, &args)?;
             let mut last_refusal = None;
             while step
@@ -640,18 +631,19 @@ fn json_text(value: &serde_json::Value) -> String {
         .map_or_else(|| value.to_string(), str::to_string)
 }
 
-/// The text the Export Format `id` of `script` makes of `input`, run by `tsuzuri` through
+/// The text the Export Format `id` of the Script holding `content` makes of `input`, run by `tsuzuri` through
 /// `steps` with its files in `work`, printing to `output`.
 pub async fn make_export_text(
     steps: &impl Steps,
     tsuzuri: &Path,
-    script: &Path,
+    content: &ScriptContent,
     id: &str,
     input: &ExportInput,
     work: &Path,
     output: &Path,
 ) -> Result<String, Failure> {
     let _work = WorkDir::try_new(work)?;
+    let content_path = content.write_to(work)?;
     let input_path = work.join("input.json");
     let text_path = work.join("output.txt");
     std::fs::write(
@@ -662,7 +654,12 @@ pub async fn make_export_text(
         steps,
         SCRIPT_STEP,
         tsuzuri,
-        &step_args("format", script, id, [&input_path, &text_path, output]),
+        &step_args(
+            "format",
+            &content_path,
+            id,
+            [&input_path, &text_path, output],
+        ),
         |_| {},
         |_| {},
     )
@@ -712,6 +709,8 @@ mod tests {
         inputs: Mutex<Vec<std::io::PipeWriter>>,
         stopped: AtomicUsize,
         is_hanging: bool,
+        /// What another program writes over a file just as the first script Step starts.
+        overwrite: Mutex<Option<(PathBuf, String)>>,
         hanging: Mutex<Vec<Sender<StepEvent>>>,
         components: FakeComponents,
     }
@@ -797,6 +796,9 @@ mod tests {
                 return Ok((receiver, u32::MAX));
             }
             self.started.fetch_add(1, Ordering::SeqCst);
+            if let Some((path, content)) = self.overwrite.lock().unwrap().take() {
+                std::fs::write(path, content).unwrap();
+            }
             let (stdin, input) = std::io::pipe().unwrap();
             let pid = {
                 let mut inputs = self.inputs.lock().unwrap();
@@ -915,6 +917,12 @@ mod tests {
         (library, ScriptFile::of_user(name))
     }
 
+    /// What the Script at `path` holds now.
+    fn content_of(path: &Path) -> ScriptContent {
+        let (library, script) = library_holding(path);
+        library.content(&script).unwrap()
+    }
+
     fn scripts_in(name: &str, scripts: &[(&str, &str)]) -> TempDir {
         let dir = TempDir::new(name);
         let scripts_dir = dir.path().join(SCRIPTS_DIR);
@@ -1018,6 +1026,43 @@ mod tests {
             (first, unchanged, announced.load(Ordering::SeqCst)),
             (1, 1, 2)
         );
+    }
+
+    // @behavior SR-136
+    #[tokio::test]
+    async fn loads_what_it_read_though_the_file_changes_as_it_starts() {
+        let dir = scripts_in("sr-scan-overwrite", &[("a.rb", "Tsuzuri.macro(:a) {}")]);
+        let path = dir.path().join(SCRIPTS_DIR).join("a.rb");
+        let steps = InProcessSteps {
+            overwrite: Mutex::new(Some((path, "Tsuzuri.macro(:b) {}".to_string()))),
+            ..InProcessSteps::default()
+        };
+        let registry = ScriptRegistry::default();
+
+        let before = scan_dir(&dir, &registry, &steps).await;
+        let after = scan_dir(&dir, &registry, &steps).await;
+
+        let is_offered = |scripts: &[ScannedScript], id| {
+            scripts[0]
+                .registrations
+                .iter()
+                .any(|registration| registration.is_macro(id))
+        };
+        assert!(is_offered(&before, "a") && is_offered(&after, "b"));
+    }
+
+    #[tokio::test]
+    async fn lists_the_others_beside_a_script_that_is_not_text() {
+        let dir = scripts_in("sr-scan-bytes", &[("b.rb", "Tsuzuri.macro(:b) {}")]);
+        std::fs::write(dir.path().join(SCRIPTS_DIR).join("a.rb"), [0xff, 0xfe]).unwrap();
+
+        let scripts = scan_dir(&dir, &ScriptRegistry::default(), &InProcessSteps::default()).await;
+
+        let have_failed: Vec<bool> = scripts
+            .iter()
+            .map(|script| script.failure.is_some())
+            .collect();
+        assert_eq!(have_failed, [true, false]);
     }
 
     // @behavior SR-027
@@ -2497,7 +2542,7 @@ mod tests {
         let text = make_export_text(
             &InProcessSteps::default(),
             Path::new("tsuzuri"),
-            &script,
+            &content_of(&script),
             "lines",
             &input,
             &dir.path().join("work"),
@@ -2909,7 +2954,7 @@ mod tests {
         let text = make_export_text(
             &InProcessSteps::default(),
             Path::new("tsuzuri"),
-            &example("tsv_numbered.rb"),
+            &content_of(&example("tsv_numbered.rb")),
             "tsv_numbered",
             &input,
             &dir.path().join("work"),
@@ -2938,7 +2983,7 @@ mod tests {
         make_export_text(
             &InProcessSteps::default(),
             Path::new("tsuzuri"),
-            script,
+            &content_of(script),
             "transcript",
             &input,
             &dir.path().join("work"),
